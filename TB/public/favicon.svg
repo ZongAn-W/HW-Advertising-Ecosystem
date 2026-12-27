@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="橙淘">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff9248"/>
+      <stop offset=".6" stop-color="#ff5a1f"/>
+      <stop offset="1" stop-color="#ed4511"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <path d="M16 23h32l2.5 25a4 4 0 0 1-4 4.5H17.5a4 4 0 0 1-4-4.5L16 23Z" fill="#fff"/>
+  <path d="M23 23v-3.5a9 9 0 0 1 18 0V23" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M25 35c2.5 3 5 4.5 7 4.5s4.5-1.5 7-4.5" fill="none" stroke="#ff5a1f" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

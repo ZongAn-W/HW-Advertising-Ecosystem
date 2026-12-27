@@ -1,0 +1,15 @@
+{
+  "name": "wx-mock-open-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "本地模拟微信开放平台：扫码授权、OAuth 2.0 授权码、访问令牌与用户信息接口",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/oauth.test.js tests/ad-platform.test.js tests/ad-interests.test.js tests/ad-ads.test.js tests/ad-delivery.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

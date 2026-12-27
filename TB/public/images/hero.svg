@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 520" role="img" aria-label="橙淘购物袋与精选好物主题插画">
+  <defs>
+    <linearGradient id="blob" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe6d0"/>
+      <stop offset=".55" stop-color="#ffb889"/>
+      <stop offset="1" stop-color="#ff7c3f"/>
+    </linearGradient>
+    <linearGradient id="bag" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffefb"/>
+      <stop offset=".65" stop-color="#fff8ef"/>
+      <stop offset="1" stop-color="#ffe9d6"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff974d"/>
+      <stop offset=".6" stop-color="#ff6427"/>
+      <stop offset="1" stop-color="#ef4812"/>
+    </linearGradient>
+    <linearGradient id="fruit" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb650"/>
+      <stop offset=".65" stop-color="#ff9139"/>
+      <stop offset="1" stop-color="#ee7020"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff8a45"/>
+      <stop offset="1" stop-color="#f5561d"/>
+    </linearGradient>
+    <linearGradient id="cup" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#405f95"/>
+      <stop offset="1" stop-color="#25395f"/>
+    </linearGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="2.6" fill="#ffffff" opacity=".8"/>
+    </pattern>
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#8f461d" flood-opacity=".2"/>
+    </filter>
+    <filter id="smallShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#8f461d" flood-opacity=".18"/>
+    </filter>
+  </defs>
+
+  <!-- decorative backdrop -->
+  <path d="M72 294C36 154 160 28 328 42c158 14 258 104 240 240-18 134-128 202-272 196C178 472 104 408 72 294Z" fill="url(#blob)"/>
+  <circle cx="504" cy="126" r="112" fill="url(#dots)" opacity=".55"/>
+  <circle cx="96" cy="122" r="46" fill="#fff" opacity=".22"/>
+  <circle cx="520" cy="394" r="66" fill="#fff" opacity=".16"/>
+  <path d="M74 220C112 128 198 80 300 80" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 16" opacity=".6"/>
+  <ellipse cx="310" cy="474" rx="208" ry="22" fill="#7e3a17" opacity=".18"/>
+
+  <!-- back handle -->
+  <path d="M238 228C238 128 266 86 304 86s66 42 66 142" fill="none" stroke="#d94b17" stroke-width="13" stroke-linecap="round" opacity=".9"/>
+
+  <!-- headphones peeking out on the left -->
+  <g transform="rotate(-10 170 190)">
+    <path d="M108 218C104 146 140 102 182 102s80 44 78 116" fill="none" stroke="#2b406c" stroke-width="22" stroke-linecap="round"/>
+    <path d="M128 160c12-27 32-42 56-44" fill="none" stroke="#546f9f" stroke-width="5" stroke-linecap="round" opacity=".8"/>
+    <rect x="84" y="184" width="64" height="92" rx="29" fill="url(#cup)"/>
+    <rect x="94" y="194" width="42" height="72" rx="21" fill="#3c588c"/>
+    <rect x="124" y="194" width="28" height="72" rx="14" fill="#ff9b57"/>
+    <rect x="104" y="204" width="6" height="28" rx="3" fill="#7e9ad0" opacity=".7"/>
+    <circle cx="110" cy="264" r="3.5" fill="#ffb883"/>
+    <rect x="218" y="190" width="52" height="82" rx="24" fill="url(#cup)" opacity=".9"/>
+  </g>
+
+  <!-- botanical leaves on the right -->
+  <g>
+    <path d="M424 232c16-52 40-84 76-110" fill="none" stroke="#4f8252" stroke-width="6" stroke-linecap="round"/>
+    <path d="M446 230c-2-46 18-78 58-94 12 42-8 78-58 94Z" fill="#7fb474"/>
+    <path d="M448 222c16-23 34-39 52-50" fill="none" stroke="#b6d9a9" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+    <path d="M478 156c14-42 48-64 92-56-2 44-34 70-92 56Z" fill="#5f9a5e"/>
+    <path d="M486 148c22-19 46-30 72-34" fill="none" stroke="#9dca90" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+    <path d="M426 190c-24-30-22-64 4-90 28 24 28 60-4 90Z" fill="#8abd78"/>
+    <path d="M428 182c-6-22-6-44 1-66" fill="none" stroke="#c5e2b5" stroke-width="3.5" stroke-linecap="round" opacity=".85"/>
+  </g>
+
+  <!-- orange peeking out in the center -->
+  <g>
+    <circle cx="342" cy="190" r="43" fill="url(#fruit)"/>
+    <path d="M318 172c8-14 21-23 36-25" fill="none" stroke="#ffd590" stroke-width="5.5" stroke-linecap="round" opacity=".85"/>
+    <path d="M345 145c8-18 27-26 47-19-7 18-25 27-47 19Z" fill="#5f9a5b"/>
+    <path d="M351 149c12-8 24-12 35-13" fill="none" stroke="#a7d294" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+    <circle cx="339" cy="139" r="4" fill="#7f9f52"/>
+    <circle cx="358" cy="192" r="2.4" fill="#ea7e28" opacity=".6"/>
+    <circle cx="367" cy="201" r="2" fill="#ea7e28" opacity=".55"/>
+    <circle cx="350" cy="202" r="1.8" fill="#ea7e28" opacity=".5"/>
+  </g>
+
+  <!-- little rolled paper / card peeking out -->
+  <g transform="rotate(8 258 202)">
+    <rect x="242" y="164" width="34" height="68" rx="8" fill="#fff3e1"/>
+    <path d="M250 176h18M250 184h18M250 192h12" stroke="#e8b795" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="259" cy="212" r="6" fill="#ffb985"/>
+  </g>
+
+  <!-- bag opening and body -->
+  <ellipse cx="310" cy="230" rx="134" ry="17" fill="#f2d3ba"/>
+  <path d="M174 228C172 214 183 205 198 205H422C437 205 448 214 446 228L477 442C480 462 466 476 446 476H174C154 476 140 462 143 442Z" fill="url(#bag)" filter="url(#softShadow)"/>
+  <path d="M174 228C172 214 183 205 198 205H422C437 205 448 214 446 228" fill="none" stroke="#f3d6bf" stroke-width="3"/>
+  <path d="M197 244L177 452M423 244l20 208" fill="none" stroke="#f2dac8" stroke-width="2.5" stroke-linecap="round" opacity=".85"/>
+  <path d="M150 446c40 18 270 20 323 0" fill="none" stroke="#eecdb4" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+
+  <!-- front handle -->
+  <path d="M252 230C252 144 282 102 318 102s68 42 68 128" fill="none" stroke="url(#handle)" stroke-width="17" stroke-linecap="round" filter="url(#smallShadow)"/>
+  <path d="M270 150c10-24 24-37 42-40" fill="none" stroke="#ffd0a9" stroke-width="5" stroke-linecap="round" opacity=".8"/>
+
+  <!-- brand badge -->
+  <circle cx="310" cy="340" r="70" fill="#d77e4a" opacity=".2"/>
+  <circle cx="310" cy="334" r="68" fill="url(#badge)"/>
+  <circle cx="310" cy="334" r="59" fill="none" stroke="#fff" stroke-width="2" opacity=".25"/>
+  <circle cx="281" cy="303" r="14" fill="#fff" opacity=".13"/>
+  <!-- orange mascot -->
+  <circle cx="310" cy="331" r="27" fill="#fff"/>
+  <path d="M311 304c9-14 24-17 36-10-7 14-21 18-36 10Z" fill="#fff"/>
+  <path d="M313 306c0-5 1-9 2-12" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="300" cy="328" r="3.2" fill="#ff5a1f"/>
+  <circle cx="321" cy="328" r="3.2" fill="#ff5a1f"/>
+  <circle cx="293" cy="337" r="3.6" fill="#ffbd9d"/>
+  <circle cx="328" cy="337" r="3.6" fill="#ffbd9d"/>
+  <path d="M300 339c6 7 15 7 21 0" fill="none" stroke="#ff5a1f" stroke-width="3.6" stroke-linecap="round"/>
+  <text x="310" y="438" text-anchor="middle" font-family="'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="27" font-weight="800" letter-spacing="8" fill="#3e271a">橙淘</text>
+  <text x="310" y="458" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="8.5" font-weight="700" letter-spacing="4.2" fill="#a37c64">CHENGTAO</text>
+
+  <!-- floating info card bottom left -->
+  <g transform="rotate(-7 120 382)" filter="url(#smallShadow)">
+    <rect x="42" y="356" width="154" height="50" rx="17" fill="#fff" opacity=".96"/>
+    <circle cx="68" cy="381" r="14" fill="#fff0e6"/>
+    <path d="M68 388s-8-4.6-8-10.2a4.4 4.4 0 0 1 8-2.2 4.4 4.4 0 0 1 8 2.2c0 5.6-8 10.2-8 10.2Z" fill="#ff6a2c"/>
+    <text x="90" y="377" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#3a2418">本周上新</text>
+    <text x="90" y="392" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="9.5" fill="#917665">16 件精选好物</text>
+  </g>
+
+  <!-- floating shapes -->
+  <g transform="translate(488 268) rotate(12)" filter="url(#smallShadow)">
+    <rect x="-25" y="-25" width="50" height="50" rx="16" fill="#fff" opacity=".95"/>
+    <path d="m0-12 3.5 7.3 8 1.2-5.8 5.6 1.4 8L0 6.3l-7.1 3.8 1.4-8L-11.5-3.5l8-1.2L0-12Z" fill="#ffc247"/>
+  </g>
+  <g fill="#fff" opacity=".9">
+    <path d="M94 284c2.3 8.2 4 9.8 12 12-8 2.3-9.8 4-12 12-2.3-8-4-9.8-12-12 8-2.3 9.8-4 10-12Z" transform="translate(4 -3)"/>
+    <circle cx="538" cy="330" r="5"/>
+    <circle cx="448" cy="70" r="5"/>
+    <circle cx="58" cy="302" r="4"/>
+  </g>
+  <g fill="#ffcf5c">
+    <path d="M540 62c1.8 6.3 3.1 7.6 9.4 9.4-6.3 1.8-7.6 3.1-9.4 9.4-1.8-6.3-3.1-7.6-9.4-9.4 6.3-1.8 7.6-3.1 9.4-9.4Z"/>
+    <path d="M64 174c1.4 5 2.5 6 7.5 7.5-5 1.4-6 2.5-7.5 7.5-1.4-5-2.5-6-7.5-7.5 5-1.4 6-2.5 7.5-7.5Z" opacity=".85"/>
+  </g>
+  <g stroke="#fff" stroke-width="4.5" stroke-linecap="round" opacity=".8">
+    <path d="M566 216v16M558 224h16"/>
+    <path d="M30 258v12M24 264h12"/>
+  </g>
+  <g fill="#ff8a55">
+    <path d="M520 444c8-6 18-5 24 2-7 6-17 6-24-2Z" opacity=".7"/>
+    <path d="M114 58c7-5 16-4 21 2-6 5-15 5-21-2Z" opacity=".6"/>
+  </g>
+</svg>

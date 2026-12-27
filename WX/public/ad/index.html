@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>WX 广告投送 · 控制台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/ad.css">
+</head>
+<body class="ad-body">
+  <div id="adApp" class="ad-app" data-state="loading">
+    <div class="ad-boot" role="status" aria-live="polite">
+      <span class="ad-boot-mark" aria-hidden="true">WX</span>
+      <span class="ad-boot-spinner" aria-hidden="true"></span>
+      <p>正在进入 WX 广告投送控制台…</p>
+    </div>
+  </div>
+  <div id="adToasts" class="ad-toasts" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div class="ad-noscript">广告投送控制台需要启用 JavaScript 才能使用。</div>
+  </noscript>
+  <script src="/assets/ad.js" defer></script>
+</body>
+</html>

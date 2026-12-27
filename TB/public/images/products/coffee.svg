@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" role="img" aria-label="精品挂耳咖啡插画">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8ecdb"/>
+      <stop offset="1" stop-color="#ecd4b5"/>
+    </linearGradient>
+    <linearGradient id="bag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ad7448"/>
+      <stop offset="1" stop-color="#7a4828"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="300" fill="url(#bg)"/>
+  <circle cx="200" cy="140" r="118" fill="#fff" opacity=".34"/>
+  <circle cx="336" cy="48" r="58" fill="#e6c49b" opacity=".6"/>
+  <g fill="#b58f64" opacity=".55">
+    <circle cx="48" cy="54" r="3"/>
+    <circle cx="64" cy="54" r="3"/>
+    <circle cx="80" cy="54" r="3"/>
+    <circle cx="48" cy="70" r="3"/>
+    <circle cx="64" cy="70" r="3"/>
+    <circle cx="48" cy="86" r="3"/>
+  </g>
+  <ellipse cx="200" cy="260" rx="132" ry="14" fill="#623b21" opacity=".18"/>
+
+  <g>
+    <rect x="149" y="74" width="102" height="18" rx="5" fill="#d2a074"/>
+    <path d="M146 88h108l-4 20H150Z" fill="#c28b5c"/>
+    <g stroke="#97663e" stroke-width="2" opacity=".6">
+      <path d="M160 80v11M172 80v11M184 80v11M196 80v11M208 80v11M220 80v11M232 80v11M244 80v11"/>
+    </g>
+    <path d="M147 98c0-6 4-10 10-10h108c6 0 10 4 10 10v142c0 10-8 18-18 18H155c-10 0-18-8-18-18V98Z" fill="url(#bag)"/>
+    <path d="M140 112c0-6 4-10 10-10" fill="none" stroke="#d7a77e" stroke-width="3" stroke-linecap="round" opacity=".65"/>
+    <path d="M161 114v130M261 114v130" fill="none" stroke="#5f381f" stroke-width="2" opacity=".4"/>
+
+    <circle cx="200" cy="150" r="38" fill="#fff3df"/>
+    <circle cx="200" cy="150" r="37" fill="none" stroke="#e8c193" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <circle cx="200" cy="150" r="17" fill="#ff9a4a"/>
+    <circle cx="200" cy="150" r="12" fill="none" stroke="#fff1dc" stroke-width="2"/>
+    <path d="M200 138v24M188 150h24M191 141l18 18M209 141l-18 18" fill="none" stroke="#fff1dc" stroke-width="1.8"/>
+    <path d="M205 133c5-8 14-10 21-6-4 8-12 11-21 6Z" fill="#6da368"/>
+
+    <text x="200" y="208" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="700" letter-spacing="2.4" fill="#fff2df">ORANGE ROAST</text>
+    <text x="200" y="224" text-anchor="middle" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="11" font-weight="600" letter-spacing="2" fill="#f7dfc2">精品挂耳咖啡</text>
+    <text x="200" y="236" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="6.5" letter-spacing="1.3" fill="#e5c49f">DRIP COFFEE · 10g × 10</text>
+  </g>
+
+  <g fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" opacity=".7">
+    <path d="M94 166c-7-10 7-14 0-26"/>
+    <path d="M116 170c-7-10 7-14 0-24"/>
+  </g>
+  <g>
+    <path d="M53 204c0-12 8-22 20-22h64c12 0 20 10 20 22v38c0 8-6 14-14 14H67c-8 0-14-6-14-14v-38Z" fill="#fffaf2"/>
+    <path d="M53 208c-24 0-24 32 0 32" fill="none" stroke="#fffaf2" stroke-width="9" stroke-linecap="round"/>
+    <ellipse cx="105" cy="205" rx="53" ry="13" fill="#f1e3cf"/>
+    <ellipse cx="105" cy="206" rx="43" ry="9.5" fill="#5c3722"/>
+    <ellipse cx="97" cy="203" rx="22" ry="4" fill="#8a5a3d" opacity=".65"/>
+  </g>
+  <ellipse cx="100" cy="250" rx="48" ry="8" fill="#d8c0a0" opacity=".65"/>
+
+  <g fill="#5a3520">
+    <g transform="translate(318 236) rotate(-28)">
+      <ellipse cx="0" cy="0" rx="12" ry="8"/>
+      <path d="M-8 0c5-4 11-4 16 0" fill="none" stroke="#b18560" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(336 220) rotate(22)">
+      <ellipse cx="0" cy="0" rx="11" ry="7.5"/>
+      <path d="M-7 0c4-3 10-3 14 0" fill="none" stroke="#b18560" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(344 246) rotate(-8)">
+      <ellipse cx="0" cy="0" rx="10" ry="7"/>
+      <path d="M-6 0c3-3 9-3 12 0" fill="none" stroke="#b18560" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <g fill="#fff" opacity=".75">
+    <circle cx="322" cy="88" r="4.5"/>
+    <circle cx="322" cy="158" r="3.5"/>
+    <circle cx="60" cy="126" r="3.8"/>
+  </g>
+  <g stroke="#c6996c" stroke-width="3.5" stroke-linecap="round">
+    <path d="M330 124v11M324.5 129.5h11"/>
+    <path d="M62 144v9M57.5 148.5h9"/>
+  </g>
+</svg>

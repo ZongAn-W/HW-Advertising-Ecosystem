@@ -1,0 +1,15 @@
+{
+  "name": "chengtao-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "橙淘 - 独立电商站点：微信 OAuth 登录、商家中心、商品/库存/订单与 WX 广告平台行为上报",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/stage2.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
