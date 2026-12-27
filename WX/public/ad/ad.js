@@ -412,6 +412,49 @@
     const pendingQueueHtml = pendingQueue.length
       ? `<div class="ad-queue-list">${pendingQueue.map((ad) => `<a class="ad-queue-item" href="/ad/admin/ads?status=pending" data-link><span><strong>${esc(ad.title || '未命名广告')}</strong><small>${esc(ad.shopName || '—')} · 预算 ${formatYuan(ad.budgetLi)} · CPM ${formatYuan(ad.cpmLi)} / CPC ${formatYuan(ad.cpcLi)}</small></span>${icon('arrowRight')}</a>`).join('')}</div>`
       : `<div class="ad-empty-state ad-empty-state--compact">${icon('shield')}<h3>待审核队列已清空</h3><p>投放商提交新的广告素材后会出现在这里。</p></div>`;
+    const insights = ov && ov.insights ? ov.insights : {};
+    const daily = Array.isArray(insights.daily) ? insights.daily : [];
+    const categories = Array.isArray(insights.byCategory) ? insights.byCategory : [];
+    const categoryPalette = ['indigo', 'violet', 'teal', 'amber', 'green', 'sky'];
+    const categoryItems = categories.map((item, index) => ({
+      label: item.category || '其他', value: item.grossLi, tone: categoryPalette[index % categoryPalette.length],
+    }));
+    const pendingReserved = ov ? Math.min(Number(fin.unsettledLi) || 0, Math.max(0, Number(fin.pendingSettlementLi) || 0)) : 0;
+    const financeMixItems = ov ? [
+      { label: '平台服务费', value: fin.platformFeeLi, tone: 'amber' },
+      { label: '已核销媒体收益', value: fin.settledLi, tone: 'green' },
+      { label: '待核销结算单', value: pendingReserved, tone: 'violet' },
+      { label: '未结算媒体收益', value: Math.max(0, (Number(fin.unsettledLi) || 0) - pendingReserved), tone: 'teal' },
+    ] : [];
+    const statusTones = {
+      active: 'green', pending: 'amber', paused: 'violet', exhausted: 'rose',
+      ended: 'indigo', rejected: 'red', taken_down: 'slate', draft: 'sky',
+    };
+    const statusOrder = ['active', 'pending', 'paused', 'exhausted', 'ended', 'rejected', 'taken_down', 'draft'];
+    const statusItems = ov ? statusOrder.map((key) => ({
+      label: adStatusMeta(key).label, value: Number(counts[key] || 0), tone: statusTones[key] || 'indigo',
+    })).filter((item) => item.value > 0) : [];
+    const adminChartsHtml = ov ? `
+      <div class="ad-dashboard-grid">
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">TRAFFIC PULSE</p><h2>近 14 日请求与填充趋势</h2><p class="ad-card-sub">每日媒体请求次数与成功获得广告的填充次数 · 悬停数据点查看当日明细</p></div><span class="ad-status-pill ad-status-pill--active">${icon('chart')} 近 14 天</span></div>
+          ${areaChartHtml(daily, { keys: ['requests', 'filledRequests'], labels: ['广告请求', '成功填充'], tones: ['indigo', 'teal'], ariaLabel: '平台近 14 日广告请求与填充趋势图' })}
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">REVENUE MIX</p><h2>收入结算构成</h2><p class="ad-card-sub">按资金状态拆解广告主总消耗的流向</p></div></div>
+          ${donutChartHtml(financeMixItems, { format: formatBillYuan, centerLabel: '广告主总消耗', centerValue: formatBillYuan(fin.grossLi), ariaLabel: '平台收入与结算构成环形图', emptyText: '暂无收入构成数据' })}
+        </section>
+      </div>
+      <div class="ad-dashboard-grid">
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">DAILY SETTLEMENT FLOW</p><h2>每日消耗与分成结构</h2><p class="ad-card-sub">堆叠柱高为当日广告主总扣费，色块展示平台服务费与媒体分成</p></div><span class="ad-status-pill ad-status-pill--active">${icon('wallet')} 收入分配</span></div>
+          ${stackedBarChartHtml(daily, { keys: ['platformFeeLi', 'mediaIncomeLi'], labels: ['平台服务费', '媒体分成'], tones: ['amber', 'green'], formats: [formatBillYuan, formatBillYuan], money: true, ariaLabel: '每日广告消耗平台服务费与媒体分成堆叠柱状图' })}
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">CATEGORY RANKING</p><h2>品类消耗排行</h2><p class="ad-card-sub">按累计广告主扣费排序 · 右侧为占全部品类消耗的比例</p></div></div>
+          ${rankBarsHtml(categoryItems, { maxItems: 6, format: formatBillYuan, ariaLabel: '各品类广告消耗排行条形图', emptyText: '暂无品类消耗数据' })}
+        </section>
+      </div>` : '';
     return `<div class="ad-page-head">
         <div><p class="ad-eyebrow">PLATFORM OVERVIEW</p><h1>平台总览</h1><p>欢迎回来，${esc(state.me.displayName)}。投放、上报、计费与结算已经连成闭环，实时掌握广告消耗与媒体收益。</p></div>
         <div class="ad-head-actions"><a class="ad-btn ad-btn--ghost ad-btn--sm" href="/ad/admin/ledger" data-link>${icon('wallet')} 数据与账本</a><span class="ad-status-pill ad-status-pill--active">${icon('spark')} 阶段 4 已就绪</span></div>
@@ -423,18 +466,8 @@
         ${kpiCardHtml('pointer', 'amber', '有效点击', ov ? fmtInt(ev.clicks) : '—', `今日 ${ov ? fmtInt(ev.todayClicks) : '—'} 次 · 每次点击独立计费`)}
         ${kpiCardHtml('bank', 'green', '媒体未结收益', ov ? formatBillYuan(fin.unsettledLi) : '—', `已结算 ${ov ? formatBillYuan(fin.settledLi) : '—'} · 待确认结算单 ${ov ? formatBillYuan(fin.pendingSettlementLi) : '—'}`, true)}
       </div>
+      ${adminChartsHtml}
       <div class="ad-grid-2">
-        <section class="ad-card ad-overview-card">
-          <div class="ad-card-head"><div><p class="ad-eyebrow">STAGE 04 · BILLING & FINANCE</p><h2>实时计费与结算已上线</h2></div><span class="ad-status-pill ad-status-pill--active">当前阶段</span></div>
-          <p class="ad-card-lead">阶段 4 把兴趣匹配、媒体曝光点击与资金流水打通：每一次可计费事件都形成可追溯的四维账本，媒体收益可按周期生成结算单并确认结算。</p>
-          <ul class="ad-check-list">
-            <li>${icon('check')}<span><strong>实时精准投送</strong>：媒体携带 ad_uid 与广告位请求广告，平台按有效兴趣分匹配；无兴趣用户自动走高质量兜底。</span></li>
-            <li>${icon('check')}<span><strong>CPM / CPC 防重计费</strong>：曝光与点击幂等去重，校验请求时效、广告状态、广告主预算与媒体会员状态，预算充足才扣费。</span></li>
-            <li>${icon('check')}<span><strong>四维账本</strong>：每笔流水完整记录广告主扣费、平台服务费（${ov ? fmtBps(fin.feeBps) : '—'}）、媒体分成收入与结算归属。${ov ? `当前累计 ${fmtInt(fin.ledgerCount)} 笔流水。` : ''}</span></li>
-            <li>${icon('check')}<span><strong>周期结算与核销</strong>：管理员按媒体与账期生成待结算单，确认后完成核销；同一流水不会重复入账，已结算单不可重复确认。</span></li>
-          </ul>
-          <div class="ad-card-actions"><a class="ad-btn ad-btn--primary" href="/ad/admin/ledger" data-link>${icon('wallet')} 查看数据与账本 ${icon('arrowRight')}</a><a class="ad-btn ad-btn--ghost" href="/ad/admin/settlements" data-link>${icon('receipt')} 结算单</a><a class="ad-btn ad-btn--ghost" href="/ad/admin/ads" data-link>${icon('megaphone')} 广告审核</a></div>
-        </section>
         <section class="ad-card">
           <div class="ad-card-head"><div><p class="ad-eyebrow">PLATFORM PULSE</p><h2>平台运营指标</h2><p class="ad-card-sub">广告请求、填充与财务健康度实时汇总</p></div><span class="ad-status-pill ad-status-pill--active"><span class="ad-status-dot"></span>实时</span></div>
           <div class="ad-finance-list">
@@ -446,6 +479,10 @@
             <div class="ad-finance-row"><span>投放中广告 / 全部广告</span><strong>${ov ? `${fmtInt(counts.active || 0)} / ${fmtInt(ov.ads.total)}` : '—'}</strong></div>
             <div class="ad-finance-row"><span>平台会员 / 结算单</span><strong>${ov ? `${fmtInt(ov.members.active)} 启用 · ${fmtInt(ov.counts.settlements)} 张` : '—'}</strong></div>
           </div>
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">CAMPAIGN STATUS</p><h2>广告计划状态分布</h2><p class="ad-card-sub">当前全部广告计划的状态构成 · 共 ${ov ? fmtInt(ov.ads.total) : '—'} 条</p></div><a class="ad-btn ad-btn--ghost ad-btn--sm" href="/ad/admin/ads" data-link>全部广告 ${icon('arrowRight')}</a></div>
+          ${donutChartHtml(statusItems, { centerLabel: '全部计划', centerValue: `${ov ? fmtInt(ov.ads.total) : '—'} 条`, ariaLabel: '广告计划状态分布环形图', emptyText: '暂无广告计划数据' })}
         </section>
       </div>
       <div class="ad-grid-2">
@@ -1143,6 +1180,223 @@
     return text;
   }
 
+  function niceChartMax(value) {
+    const n = Number(value || 0);
+    if (!(n > 0) || !Number.isFinite(n)) return 1;
+    const exponent = Math.floor(Math.log10(n));
+    const base = 10 ** exponent;
+    const fraction = n / base;
+    const factors = [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 5, 6, 8, 10];
+    const factor = factors.find((item) => fraction <= item + 1e-9) || 10;
+    return factor * base;
+  }
+
+  function chartLegendHtml(labels, tones) {
+    return `<div class="ad-chart-legend">${labels.map((label, index) => `<span><i class="ad-legend-dot ad-legend-dot--${tones[index] || 'indigo'}"></i>${esc(label)}</span>`).join('')}</div>`;
+  }
+
+  function smoothLinePath(points, minY, maxY) {
+    if (!points.length) return '';
+    if (points.length === 1) return `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    const clampY = (value) => Math.max(minY, Math.min(maxY, value));
+    let d = `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const p0 = points[Math.max(0, i - 1)];
+      const p1 = points[i];
+      const p2 = points[i + 1];
+      const p3 = points[Math.min(points.length - 1, i + 2)];
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = clampY(p1.y + (p2.y - p0.y) / 6);
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = clampY(p2.y - (p3.y - p1.y) / 6);
+      d += ` C${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function areaChartHtml(series, config = {}) {
+    const keys = Array.isArray(config.keys) && config.keys.length ? config.keys : ['impressions'];
+    const labels = Array.isArray(config.labels) ? config.labels : keys;
+    const tones = Array.isArray(config.tones) ? config.tones : ['indigo', 'teal'];
+    const formats = Array.isArray(config.formats) ? config.formats : [];
+    if (!Array.isArray(series) || !series.length) {
+      return `<div class="ad-chart-empty">${icon('chart')}<span>${esc(config.emptyText || '所选周期内暂无趋势数据')}</span></div>`;
+    }
+    const W = 760;
+    const H = 260;
+    const left = 62;
+    const right = 18;
+    const top = 18;
+    const bottom = 36;
+    const innerW = W - left - right;
+    const innerH = H - top - bottom;
+    const baseY = top + innerH;
+    const count = series.length;
+    let rawMax = 0;
+    for (const point of series) {
+      for (const key of keys) rawMax = Math.max(rawMax, Number(point[key] || 0));
+    }
+    const max = niceChartMax(rawMax);
+    const xAt = (index) => (count === 1 ? left + innerW / 2 : left + (innerW * index) / (count - 1));
+    const grid = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+      const y = top + innerH * (1 - ratio);
+      return `<line class="ad-chart-gridline" x1="${left}" y1="${y.toFixed(1)}" x2="${W - right}" y2="${y.toFixed(1)}"></line><text class="ad-chart-ylabel" x="${left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end">${esc(chartTickLabel(max * ratio, Boolean(config.money)))}</text>`;
+    }).join('');
+    const labelEvery = Math.max(1, Math.ceil(count / 8));
+    const layers = keys.map((key, j) => {
+      const tone = tones[j] || 'indigo';
+      const format = typeof formats[j] === 'function' ? formats[j] : (config.money ? formatBillYuan : fmtInt);
+      const points = series.map((point, index) => {
+        const value = Math.max(0, Number(point[key] || 0));
+        return {
+          x: xAt(index), y: baseY - (value / max) * innerH, value,
+          date: String(point.date || `第 ${index + 1} 天`),
+        };
+      });
+      const line = smoothLinePath(points, top, baseY);
+      let layer = '';
+      if (count > 1) {
+        layer += `<path class="ad-area-fill ad-area-fill--${tone}" d="${line} L${points[points.length - 1].x.toFixed(1)} ${baseY} L${points[0].x.toFixed(1)} ${baseY} Z"></path>`;
+      }
+      layer += `<path class="ad-area-line ad-area-line--${tone}" d="${line}"></path>`;
+      layer += points.map((point) => {
+        const day = /^\d{4}-\d{2}-\d{2}/.test(point.date) ? point.date.slice(5, 10) : point.date;
+        const tip = `${labels[j] || key} · ${day}：${format(point.value)}`;
+        const dot = count <= 16 ? `<circle class="ad-area-dot ad-area-dot--${tone}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3.2"></circle>` : '';
+        return `${dot}<circle class="ad-area-hit" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="9"><title>${esc(tip)}</title></circle>`;
+      }).join('');
+      return layer;
+    }).join('');
+    let xLabels = '';
+    series.forEach((point, index) => {
+      if (index % labelEvery === 0 || index === count - 1) {
+        const date = String(point.date || `第 ${index + 1} 天`);
+        const label = /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(5, 10) : date;
+        xLabels += `<text class="ad-chart-xlabel" x="${xAt(index).toFixed(1)}" y="${H - 12}" text-anchor="middle">${esc(label)}</text>`;
+      }
+    });
+    return `<div class="ad-chart-wrap">${chartLegendHtml(labels.map((label, j) => label || keys[j]), tones)}<svg class="ad-chart ad-area-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(config.ariaLabel || '趋势图')}" preserveAspectRatio="xMidYMid meet">${grid}${layers}${xLabels}</svg></div>`;
+  }
+
+  function stackedBarChartHtml(series, config = {}) {
+    const keys = Array.isArray(config.keys) && config.keys.length ? config.keys : ['platformFeeLi', 'mediaIncomeLi'];
+    const labels = Array.isArray(config.labels) ? config.labels : keys;
+    const tones = Array.isArray(config.tones) ? config.tones : ['amber', 'green'];
+    const formats = Array.isArray(config.formats) ? config.formats : [];
+    if (!Array.isArray(series) || !series.length) {
+      return `<div class="ad-chart-empty">${icon('chart')}<span>所选周期内暂无趋势数据</span></div>`;
+    }
+    const W = 760;
+    const H = 260;
+    const left = 62;
+    const right = 18;
+    const top = 18;
+    const bottom = 36;
+    const innerW = W - left - right;
+    const innerH = H - top - bottom;
+    const baseY = top + innerH;
+    const count = series.length;
+    let rawMax = 0;
+    for (const point of series) {
+      rawMax = Math.max(rawMax, keys.reduce((sum, key) => sum + Math.max(0, Number(point[key] || 0)), 0));
+    }
+    const max = niceChartMax(rawMax);
+    const grid = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+      const y = top + innerH * (1 - ratio);
+      return `<line class="ad-chart-gridline" x1="${left}" y1="${y.toFixed(1)}" x2="${W - right}" y2="${y.toFixed(1)}"></line><text class="ad-chart-ylabel" x="${left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end">${esc(chartTickLabel(max * ratio, Boolean(config.money)))}</text>`;
+    }).join('');
+    const groupW = innerW / count;
+    const barW = Math.max(8, Math.min(34, groupW * 0.46));
+    const labelEvery = Math.max(1, Math.ceil(count / 8));
+    let marks = '';
+    let xLabels = '';
+    series.forEach((point, index) => {
+      const center = left + index * groupW + groupW / 2;
+      const x = center - barW / 2;
+      const date = String(point.date || `第 ${index + 1} 天`);
+      const day = /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(5, 10) : date;
+      const total = keys.reduce((sum, key) => sum + Math.max(0, Number(point[key] || 0)), 0);
+      let cursor = baseY;
+      keys.forEach((key, j) => {
+        const value = Math.max(0, Number(point[key] || 0));
+        if (!(value > 0)) return;
+        const height = (value / max) * innerH;
+        const y = cursor - height;
+        const format = typeof formats[j] === 'function' ? formats[j] : (config.money ? formatBillYuan : fmtInt);
+        const share = total > 0 ? `${((value / total) * 100).toFixed(1)}%` : '0%';
+        marks += `<rect class="ad-stack-seg ad-stack-seg--${tones[j] || 'indigo'}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, height - 0.8).toFixed(1)}" rx="2.5"><title>${esc(`${labels[j] || key} · ${day}：${format(value)}（当日占比 ${share}）`)}</title></rect>`;
+        cursor = y;
+      });
+      if (index % labelEvery === 0 || index === count - 1) {
+        xLabels += `<text class="ad-chart-xlabel" x="${center.toFixed(1)}" y="${H - 12}" text-anchor="middle">${esc(day)}</text>`;
+      }
+    });
+    return `<div class="ad-chart-wrap">${chartLegendHtml(labels, tones)}<svg class="ad-chart ad-stack-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(config.ariaLabel || '堆叠柱状图')}" preserveAspectRatio="xMidYMid meet">${grid}${marks}${xLabels}</svg></div>`;
+  }
+
+  function donutChartHtml(items, config = {}) {
+    const list = (Array.isArray(items) ? items : []).map((item, index) => ({
+      label: String(item.label || '—'),
+      value: Math.max(0, Number(item.value || 0)),
+      tone: item.tone || ['indigo', 'green', 'amber', 'violet', 'teal'][index % 5],
+    }));
+    if (!list.length) {
+      return `<div class="ad-chart-empty ad-chart-empty--compact">${icon('chart')}<span>${esc(config.emptyText || '暂无可展示的构成数据')}</span></div>`;
+    }
+    const total = list.reduce((sum, item) => sum + item.value, 0);
+    const format = typeof config.format === 'function' ? config.format : fmtInt;
+    const radius = 54;
+    const circumference = 2 * Math.PI * radius;
+    const positives = list.filter((item) => item.value > 0);
+    let segments = '';
+    if (total > 0) {
+      let offset = 0;
+      list.forEach((item) => {
+        if (!(item.value > 0)) return;
+        const fraction = item.value / total;
+        const share = `${(fraction * 100).toFixed(1)}%`;
+        const tip = `${item.label}：${format(item.value)}（${share}）`;
+        if (positives.length === 1) {
+          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}"><title>${esc(tip)}</title></circle>`;
+        } else {
+          const dash = fraction * circumference;
+          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}" stroke-dasharray="${dash.toFixed(2)} ${(circumference - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"><title>${esc(tip)}</title></circle>`;
+        }
+        offset += fraction * circumference;
+      });
+    }
+    const centerValue = config.centerValue !== undefined ? config.centerValue : format(total);
+    const legend = list.map((item) => {
+      const share = total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '0.0%';
+      return `<div class="ad-donut-legend-row"><span class="ad-donut-name"><i class="ad-legend-dot ad-legend-dot--${item.tone}"></i><span title="${esc(item.label)}">${esc(item.label)}</span></span><strong>${esc(format(item.value))}</strong><small>${share}</small></div>`;
+    }).join('');
+    return `<div class="ad-donut-layout"><div class="ad-donut" role="img" aria-label="${esc(config.ariaLabel || '构成占比图')}"><svg viewBox="0 0 180 180" aria-hidden="true"><circle class="ad-donut-ring ad-donut-base" cx="90" cy="90" r="${radius}"></circle>${segments}</svg><div class="ad-donut-center"><span>${esc(config.centerLabel || '合计')}</span><strong>${esc(centerValue)}</strong></div></div><div class="ad-donut-legend">${legend}</div></div>`;
+  }
+
+  function rankBarsHtml(items, config = {}) {
+    const maxItems = Number(config.maxItems) > 0 ? Number(config.maxItems) : 6;
+    const all = (Array.isArray(items) ? items : []).map((item) => ({
+      label: String(item.label || '—'),
+      value: Math.max(0, Number(item.value || 0)),
+      tone: item.tone || '',
+    })).filter((item) => item.value > 0).sort((a, b) => b.value - a.value);
+    if (!all.length) {
+      return `<div class="ad-chart-empty ad-chart-empty--compact">${icon('chart')}<span>${esc(config.emptyText || '暂无排行数据')}</span></div>`;
+    }
+    const total = all.reduce((sum, item) => sum + item.value, 0);
+    const max = Math.max(...all.map((item) => item.value), 1);
+    const rows = all.slice(0, maxItems);
+    const palette = Array.isArray(config.tones) && config.tones.length ? config.tones : ['indigo', 'violet', 'teal', 'amber', 'green', 'sky'];
+    const format = typeof config.format === 'function' ? config.format : fmtInt;
+    const body = rows.map((item, index) => {
+      const share = total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '0.0%';
+      const width = Math.max(2.5, (item.value / max) * 100);
+      const tone = item.tone || palette[index % palette.length];
+      return `<div class="ad-rank-row"><span class="ad-rank-index">${String(index + 1).padStart(2, '0')}</span><div class="ad-rank-main"><div class="ad-rank-meta"><span class="ad-rank-name" title="${esc(item.label)}">${esc(item.label)}</span><strong>${esc(format(item.value))}</strong></div><div class="ad-rank-track"><progress class="ad-rank-progress ad-rank-progress--${tone}" max="100" value="${width.toFixed(1)}" aria-label="${esc(item.label)}：${esc(format(item.value))}，占 ${share}">${share}</progress></div></div><span class="ad-rank-share">${share}</span></div>`;
+    }).join('');
+    return `<div class="ad-rank-list" role="list" aria-label="${esc(config.ariaLabel || '排行条形图')}">${body}</div>`;
+  }
+
   function trendChartHtml(series, config = {}) {
     const keys = Array.isArray(config.keys) && config.keys.length ? config.keys : ['impressions'];
     const labels = Array.isArray(config.labels) ? config.labels : keys;
@@ -1165,7 +1419,7 @@
     for (const point of series) {
       for (const key of keys) max = Math.max(max, Number(point[key] || 0));
     }
-    if (!(max > 0)) max = 1;
+    max = niceChartMax(max);
     const groupW = innerW / count;
     const gap = 3;
     const bars = keys.length;
@@ -2014,6 +2268,20 @@
           </div>
         </section>
       </div>
+      <div class="ad-analytics-grid">
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">SPEND TREND</p><h2>每日投放消耗趋势</h2><p class="ad-card-sub">按扣费入账日汇总的广告主实际消耗（含平台服务费）· 悬停数据点查看当日金额</p></div><span class="ad-status-pill ad-status-pill--active">${icon('wallet')} ${range === '30d' ? '近 30 天' : '近 7 天'}</span></div>
+          ${areaChartHtml(series, { keys: ['costLi'], labels: ['投放消耗'], tones: ['indigo'], formats: [formatBillYuan], money: true, ariaLabel: '广告主每日投放消耗趋势图', emptyText: '所选周期内暂无消耗趋势数据' })}
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">SPEND SHARE</p><h2>广告计划消耗排行</h2><p class="ad-card-sub">所选周期内消耗最高的 ${Math.max(1, Math.min(topAds.length, 6))} 条计划 · 右侧为占上榜计划合计消耗的比例</p></div></div>
+          ${rankBarsHtml(topAds.map((ad, index) => ({
+            label: ad.title || `广告 #${ad.adId}`,
+            value: ad.costLi,
+            tone: ['indigo', 'violet', 'teal', 'amber', 'green', 'sky'][index % 6],
+          })), { maxItems: 6, format: formatBillYuan, ariaLabel: '广告计划消耗排行条形图', emptyText: '所选周期内暂无产生消耗的广告计划' })}
+        </section>
+      </div>
       ${!adId ? `<section class="ad-card ad-table-card ad-ledger-card">
         <div class="ad-card-head"><div><p class="ad-eyebrow">TOP CAMPAIGNS</p><h2>广告效果明细</h2><p class="ad-card-sub">按所选周期内的有效曝光降序排列 · 共 ${fmtInt(stats.totalAds)} 条广告，其中投放中 ${fmtInt(stats.activeAds)} 条</p></div></div>
         ${topAds.length ? `<div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>广告</th><th>状态</th><th>有效曝光</th><th>有效点击</th><th>点击率</th><th>消耗</th><th>操作</th></tr></thead><tbody>${topRows}</tbody></table></div>` : `<div class="ad-table-empty">${icon('chart')}<p>所选周期内还没有广告产生有效曝光，可先前往“我的广告”创建并上线广告计划。</p></div>`}
@@ -2110,12 +2378,42 @@
       </div>
       <div class="ad-analytics-grid">
         <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">REQUEST FLOW</p><h2>请求与填充趋势</h2><p class="ad-card-sub">${range === '30d' ? '近 30 天' : '近 7 天'}每日广告请求与成功填充次数 · 两条曲线之间的差距反映未填充请求</p></div><span class="ad-status-pill ad-status-pill--active">${icon('chart')} 近 ${range === '30d' ? '30' : '7'} 天</span></div>
+          ${areaChartHtml(series, { keys: ['requests', 'filledRequests'], labels: ['广告请求', '成功填充'], tones: ['indigo', 'teal'], ariaLabel: '媒体每日广告请求与成功填充趋势图', emptyText: '所选周期内暂无请求趋势数据' })}
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">REVENUE MIX</p><h2>媒体收益构成</h2><p class="ad-card-sub">广告主总扣费在平台服务费、已结算与未结算收益之间的分布</p></div></div>
+          ${donutChartHtml([
+            { label: '平台服务费', value: stats.platformFeeLi, tone: 'amber' },
+            { label: '已结算媒体收益', value: stats.settledIncomeLi, tone: 'green' },
+            { label: '未结算媒体收益', value: stats.unsettledIncomeLi, tone: 'violet' },
+          ], { format: formatBillYuan, centerLabel: '广告主总扣费', centerValue: formatBillYuan(stats.grossLi), ariaLabel: '媒体收益构成环形图', emptyText: '所选周期内暂无收益构成数据' })}
+        </section>
+      </div>
+      <div class="ad-analytics-grid">
+        <section class="ad-card ad-analytics-card">
           <div class="ad-card-head"><div><p class="ad-eyebrow">TRAFFIC TREND</p><h2>曝光与点击趋势</h2><p class="ad-card-sub">${range === '30d' ? '近 30 天' : '近 7 天'}每日有效事件量 · 悬停柱条查看当日明细</p></div><span class="ad-status-pill ad-status-pill--active">${icon('chart')} 每日</span></div>
           ${trendChartHtml(series, { keys: ['impressions', 'clicks'], labels: ['有效曝光', '有效点击'], tones: ['indigo', 'amber'], ariaLabel: '媒体每日有效曝光与有效点击趋势' })}
         </section>
         <section class="ad-card ad-analytics-card">
-          <div class="ad-card-head"><div><p class="ad-eyebrow">REVENUE TREND</p><h2>每日媒体收益</h2><p class="ad-card-sub">按计费流水归属日汇总的媒体分成收入（元）</p></div><span class="ad-status-pill ad-status-pill--active">${icon('bank')} 分成收入</span></div>
-          ${trendChartHtml(series, { keys: ['costLi'], labels: ['媒体收益'], tones: ['green'], formats: [formatBillYuan], money: true, ariaLabel: '媒体每日收益趋势' })}
+          <div class="ad-card-head"><div><p class="ad-eyebrow">REVENUE TREND</p><h2>每日媒体收益</h2><p class="ad-card-sub">按计费流水归属日汇总的媒体分成收入（元）· 悬停数据点查看当日金额</p></div><span class="ad-status-pill ad-status-pill--active">${icon('bank')} 分成收入</span></div>
+          ${areaChartHtml(series, { keys: ['costLi'], labels: ['媒体收益'], tones: ['green'], formats: [formatBillYuan], money: true, ariaLabel: '媒体每日收益面积趋势图', emptyText: '所选周期内暂无收益趋势数据' })}
+        </section>
+      </div>
+      <div class="ad-grid-2 ad-rank-grid">
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">REVENUE CONTRIBUTION</p><h2>广告位收益贡献</h2><p class="ad-card-sub">按所选周期媒体分成收入排序 · 横条相对榜首归一，右侧为占各广告位收益合计的比例</p></div></div>
+          ${rankBarsHtml(slotRows.map((slot, index) => ({
+            label: slot.name || slot.code || '广告位', value: slot.incomeLi,
+            tone: ['green', 'teal', 'indigo', 'violet', 'amber', 'sky'][index % 6],
+          })), { maxItems: 8, format: formatBillYuan, ariaLabel: '各广告位媒体收益贡献排行条形图', emptyText: '所选范围内暂无广告位收益数据' })}
+        </section>
+        <section class="ad-card ad-analytics-card">
+          <div class="ad-card-head"><div><p class="ad-eyebrow">TRAFFIC CONTRIBUTION</p><h2>广告位请求贡献</h2><p class="ad-card-sub">按所选周期广告请求次数排序 · 右侧为占各广告位请求合计的比例</p></div></div>
+          ${rankBarsHtml(slotRows.map((slot, index) => ({
+            label: slot.name || slot.code || '广告位', value: slot.requests,
+            tone: ['indigo', 'violet', 'teal', 'amber', 'green', 'sky'][index % 6],
+          })), { maxItems: 8, format: fmtInt, tones: ['indigo', 'violet', 'teal', 'amber', 'green', 'sky'], ariaLabel: '各广告位请求量排行条形图', emptyText: '所选范围内暂无广告位请求数据' })}
         </section>
       </div>
       <section class="ad-card ad-table-card ad-ledger-card">

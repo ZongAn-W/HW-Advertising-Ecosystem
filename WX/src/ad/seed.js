@@ -362,9 +362,37 @@ function seedAdPlatform(db, options = {}) {
     },
   };
 
+  const demoSeed = options.demoSeed !== false;
+  if (demoSeed) {
+    const extraAdvertisers = [
+      ['bulu', 'mock_unionid_bulu_007', '步履', 4, '步履生活馆'],
+      ['qimu', 'mock_unionid_qimu_008', '栖木', 5, '栖木家居馆'],
+      ['shanye', 'mock_unionid_shanye_009', '山野', 6, '山野运动社'],
+    ];
+    for (const [key, unionid, label, merchantId, shopName] of extraAdvertisers) {
+      const wxUserId = ensureWxUser(db, users, unionid, label);
+      advertisers[key] = {
+        id: ensureAdvertiser(db, wxUserId, tbId, merchantId, shopName, nowIso),
+        memberId: tbId,
+        wxUserId,
+        tbMerchantId: merchantId,
+      };
+    }
+  }
+
   ensurePublisher(db, yingkeWxId, dyId, '映刻运营', nowIso);
   ensureSlots(db, dyId, nowIso);
-  seedAdsIfEmpty(db, { adminId, nowMs, tbBaseUrl, advertisers });
+  if (demoSeed) {
+    require('./demo-seed').seedDemoMarketplace(db, {
+      adminId,
+      nowMs,
+      tbBaseUrl,
+      advertisers,
+      adUidSecret: options.adUidSecret,
+    });
+  } else {
+    seedAdsIfEmpty(db, { adminId, nowMs, tbBaseUrl, advertisers });
+  }
 }
 
 module.exports = {

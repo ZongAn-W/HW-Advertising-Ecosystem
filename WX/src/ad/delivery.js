@@ -915,6 +915,72 @@ function createDeliveryService({
 
   /* ------------------------------ 管理员总览 ------------------------------ */
 
+  function buildAdminInsights(stamp, todayStart) {
+    const rangeDays = 14;
+    const todayStartMs = Date.parse(todayStart);
+    const fromIso = iso(todayStartMs - (rangeDays - 1) * DAY_MS);
+    const daily = dayKeys(fromIso, stamp).map((day) => ({
+      date: day, requests: 0, filledRequests: 0, impressions: 0, clicks: 0,
+      grossLi: 0, platformFeeLi: 0, mediaIncomeLi: 0,
+    }));
+    const byDay = new Map(daily.map((point) => [point.date, point]));
+
+    const requestRows = db
+      .prepare(
+        `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN ad_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS filledRequests
+           FROM ad_requests WHERE created_at >= ? AND created_at <= ? GROUP BY day`,
+      )
+      .all(fromIso, stamp);
+    for (const row of requestRows) {
+      const point = byDay.get(row.day);
+      if (!point) continue;
+      point.requests = Number(row.requests);
+      point.filledRequests = Number(row.filledRequests);
+    }
+
+    const ledgerRows = db
+      .prepare(
+        `SELECT substr(created_at, 1, 10) AS day,
+                COALESCE(SUM(CASE WHEN type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+                COALESCE(SUM(CASE WHEN type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+                COALESCE(SUM(gross_li), 0) AS grossLi,
+                COALESCE(SUM(platform_fee_li), 0) AS platformFeeLi,
+                COALESCE(SUM(media_income_li), 0) AS mediaIncomeLi
+           FROM billing_ledger WHERE created_at >= ? AND created_at <= ? GROUP BY day`,
+      )
+      .all(fromIso, stamp);
+    for (const row of ledgerRows) {
+      const point = byDay.get(row.day);
+      if (!point) continue;
+      point.impressions = Number(row.impressions);
+      point.clicks = Number(row.clicks);
+      point.grossLi = Number(row.grossLi);
+      point.platformFeeLi = Number(row.platformFeeLi);
+      point.mediaIncomeLi = Number(row.mediaIncomeLi);
+    }
+
+    const byCategory = db
+      .prepare(
+        `SELECT COALESCE(NULLIF(a.category, ''), '其他') AS category,
+                COUNT(DISTINCT l.ad_id) AS ads,
+                COALESCE(SUM(CASE WHEN l.type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+                COALESCE(SUM(CASE WHEN l.type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+                COALESCE(SUM(l.gross_li), 0) AS grossLi,
+                COALESCE(SUM(l.media_income_li), 0) AS mediaIncomeLi
+            FROM billing_ledger l JOIN ads a ON a.id = l.ad_id
+           WHERE l.created_at >= ? AND l.created_at <= ?
+          GROUP BY category ORDER BY grossLi DESC, impressions DESC`,
+      )
+      .all(fromIso, stamp)
+      .map((row) => ({
+        category: row.category, ads: Number(row.ads), impressions: Number(row.impressions),
+        clicks: Number(row.clicks), grossLi: Number(row.grossLi), mediaIncomeLi: Number(row.mediaIncomeLi),
+      }));
+
+    return { rangeDays, from: fromIso, to: stamp, daily, byCategory };
+  }
+
   function adminOverview() {
     const ms = nowMs();
     const stamp = iso(ms);
@@ -1033,6 +1099,7 @@ function createDeliveryService({
         wxUsers: Number(counts.wxUsers), settlements: Number(counts.settlements),
         pendingSettlements: Number(counts.pendingSettlements),
       },
+      insights: buildAdminInsights(stamp, todayStart),
     };
   }
 

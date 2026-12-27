@@ -7,7 +7,11 @@
  *
  * 脚本使用真实浏览器完成两次独立的 OAuth 授权：先在橙淘以「山茶同学」身份查看
  * 复古正红丝绒口红，再在映刻以同一微信账号登录；断言 WX 兴趣档案实时更新、映刻两个
- * 广告位由默认兜底切换为美妆定向、曝光/点击流水与媒体收益真实入账。
+ * 广告位由匿名兜底切换为美妆定向、曝光/点击流水与媒体收益真实入账。
+ *
+ * 默认富种子（15 个模拟微信账号、6 类历史投放）与单次验收后的脏库都可运行：匿名兜底
+ * 广告不写死，入账断言使用进入映刻前的快照做增量比较；需要复现文档中的干净增量截图时，
+ * 先执行根目录 reset-demo.mjs 再运行本脚本。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -76,7 +80,7 @@ async function oauthLogin(page, appLabel, expectedOrigin) {
   assert.ok(authorizeText.includes(`「${appLabel}」申请使用你的微信账号登录`), `OAuth 授权页应用应为 ${appLabel}`);
   assert.ok(authorizeText.includes('已扫码') === false);
   const scans = page.getByRole('button', { name: /模拟扫码/ });
-  assert.equal(await scans.count(), 6, '模拟微信应提供 6 个演示账号');
+  assert.equal(await scans.count(), 15, '富演示种子的模拟微信应提供 15 个演示账号');
   await scans.nth(buyer.index).click();
   const confirm = page.getByRole('button', { name: /确认登录/ });
   await confirm.waitFor({ timeout: 5000 });
@@ -135,6 +139,11 @@ try {
   ok(`WX 实时兴趣档案：${detail.summary.topTag}（存储分 ${detail.interests[0].score ?? detail.interests[0].storedScore}，事件 ${detail.events.length} 条）`);
 
   console.log('\n2. 映刻：游客兜底 → 微信登录 → 美妆兴趣精准命中');
+  // 富种子已经带有历史请求、点击与消耗；以下以进入映刻之前为基线做严格增量断言。
+  const baseline = await wxAdmin('/api/ad/admin/overview');
+  const baselineAds = await wxAdmin('/api/ad/admin/ads');
+  const lipstickBefore = baselineAds.ads.find((ad) => ad.id === 2);
+  assert.ok(lipstickBefore, '种子中应存在美妆口红广告（ID 2）');
   stage = 'DY 游客';
   await page.goto(`${DY}/`, { waitUntil: 'networkidle' });
   const banner = page.locator('.ad-slot-banner');
@@ -144,10 +153,10 @@ try {
   const guestBanner = (await banner.innerText()).replace(/\s+/g, ' ');
   const guestFeed = (await feedAd.innerText()).replace(/\s+/g, ' ');
   assert.match(guestBanner, /广告/);
-  assert.match(guestBanner, /阿泽数码铺/);
+  assert.match(guestBanner, /去看看/);
   assert.match(guestFeed, /赞助内容/);
-  assert.match(guestFeed, /把世界调成静音/);
-  ok('未登录游客：推荐页首页横幅 + 视频内信息流两个广告位均展示、清晰标注广告');
+  assert.ok(guestBanner.trim().length > 4 && guestFeed.trim().length > 4, '匿名兜底广告也应有真实标题与落地入口');
+  ok('未登录游客：推荐页首页横幅 + 视频内信息流两个广告位均由平台兜底填充并清晰标注广告');
   await page.waitForTimeout(1300);
   await shot(page, 'stage4-dy-home-guest.png');
 
@@ -178,20 +187,22 @@ try {
   assert.match(matchedFeed, /复古正红丝绒口红/);
   assert.match(matchedFeed, /美妆个护/);
   assert.doesNotMatch(matchedFeed, /云感降噪无线蓝牙耳机/);
-  ok('同一游客身份在微信登录后，两个广告位均由默认耳机兜底切换为美妆定向口红广告');
+  ok('同一设备在微信登录后，两个广告位均由匿名兜底切换为同一微信身份的美妆定向口红广告');
   await page.waitForTimeout(4600);
   await shot(page, 'stage4-dy-home-matched.png');
 
   console.log('\n3. 验证曝光入账与点击归因（映刻 → WX → 橙淘落地页）');
   stage = 'DY 广告曝光核对';
   const beforeClick = await wxAdmin('/api/ad/admin/overview');
-  assert.ok(beforeClick.events.impressions >= 2, '映刻广告曝光应已进入 WX 事件统计');
-  assert.ok(beforeClick.finance.grossLi > 0 && beforeClick.finance.ledgerCount >= 2, '曝光应生成真实扣费流水');
+  const newImpressions = beforeClick.events.impressions - baseline.events.impressions;
+  const newLedgers = beforeClick.finance.ledgerCount - baseline.finance.ledgerCount;
+  assert.ok(newImpressions >= 4, `本次游客兜底 + 登录定向应新增至少 4 次有效曝光，实际 ${newImpressions}`);
+  assert.ok(newLedgers >= 4 && beforeClick.finance.grossLi > baseline.finance.grossLi, '本次曝光应新增真实扣费流水');
   assert.ok(beforeClick.finance.platformFeeLi + beforeClick.finance.mediaIncomeLi === beforeClick.finance.grossLi, '平台服务费 + 媒体分成 = 广告主扣费');
   const adsBefore = await wxAdmin('/api/ad/admin/ads');
   const lipstickAd = adsBefore.ads.find((ad) => ad.id === 2);
-  assert.ok(lipstickAd.spentLi >= 44, '定向口红广告应已有曝光消耗（¥0.022/次）');
-  ok(`WX 已入账 ${beforeClick.events.impressions} 次有效曝光，流水 ${beforeClick.finance.ledgerCount} 笔，广告主扣费 ${beforeClick.finance.grossLi} 厘`);
+  assert.ok(lipstickAd.spentLi - lipstickBefore.spentLi >= 44, '定向口红广告本次应新增至少 2 次曝光消耗（2 × ¥0.022）');
+  ok(`本次新增 ${newImpressions} 次有效曝光、${newLedgers} 笔流水；WX 累计曝光 ${beforeClick.events.impressions}、流水 ${beforeClick.finance.ledgerCount} 笔`);
 
   stage = 'DY 广告点击';
   const clickHref = await page.locator('.ad-slot-banner .ad-banner-link').getAttribute('href');

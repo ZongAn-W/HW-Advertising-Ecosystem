@@ -31,6 +31,7 @@ async function setup(options = {}) {
     uploadsDir: path.join(dir, 'uploads'),
     now: () => state.clock,
     seedNowMs: BASE_CLOCK,
+    demoSeed: false,
     ...options,
   });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));

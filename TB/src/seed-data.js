@@ -325,23 +325,37 @@ const merchants = [
     id: 1,
     wxUnionid: 'mock_unionid_aze_003',
     shopName: '阿泽数码铺',
-    description: '专注数码家电与运动户外，把好用、耐用的装备带给每一位认真生活的人。',
+    description: '专注数码家电，把好用、耐用的装备带给每一位认真生活的人。',
   },
   {
     id: 2,
     wxUnionid: 'mock_unionid_xiaolu_004',
     shopName: '小鹿美妆生活馆',
-    description: '精选美妆个护与服饰鞋包，陪你把日常过得精致又自在。',
+    description: '精选美妆个护，陪你把日常过得精致又自在。',
   },
   {
     id: 3,
     wxUnionid: 'mock_unionid_nannan_005',
     shopName: '南南好物铺',
-    description: '搜罗食品生鲜与家居生活好物，让每一餐、每一天都更有温度。',
+    description: '搜罗食品生鲜好物，让每一餐都更有温度。',
   },
 ];
 
-// 分类归属：阿泽=数码家电/运动户外，小鹿=美妆个护/服饰鞋包，南南=食品生鲜/家居生活。
-const MERCHANT_BY_CATEGORY = Object.freeze({ 1: 1, 6: 1, 2: 2, 3: 2, 4: 3, 5: 3 });
+// Stage 4 演示生态：新增三家真实归属的店铺与四位社区消费者（WX 中同步建号）。
+const demoMerchants = [
+  { id: 4, wxUnionid: 'mock_unionid_bulu_007', shopName: '步履生活馆', description: '从一件卫衣到一双好鞋，认真打点每一身舒适自在的日常穿搭。' },
+  { id: 5, wxUnionid: 'mock_unionid_qimu_008', shopName: '栖木家居馆', description: '一盏暖灯、一只好杯，让平常的居家时刻多一点松弛与温度。' },
+  { id: 6, wxUnionid: 'mock_unionid_shanye_009', shopName: '山野运动社', description: '从垫上伸展到山野徒步，为每一次出发准备可靠耐用的运动装备。' },
+];
 
-module.exports = { categories, products, merchants, MERCHANT_BY_CATEGORY };
+const CORE_MERCHANT_BY_CATEGORY = Object.freeze({ 1: 1, 6: 1, 2: 2, 3: 2, 4: 3, 5: 3 });
+const MERCHANT_BY_CATEGORY = Object.freeze({ 1: 1, 2: 4, 3: 2, 4: 3, 5: 5, 6: 6 });
+
+module.exports = {
+  categories,
+  products,
+  merchants,
+  demoMerchants,
+  CORE_MERCHANT_BY_CATEGORY,
+  MERCHANT_BY_CATEGORY,
+};

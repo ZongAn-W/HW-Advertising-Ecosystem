@@ -18,7 +18,7 @@ function sleep(ms) {
 
 async function startServer(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-oauth-test-'));
-  const app = createApp({ dbPath: path.join(dir, 'wx-test.db'), ...options });
+  const app = createApp({ dbPath: path.join(dir, 'wx-test.db'), demoSeed: false, ...options });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   return {

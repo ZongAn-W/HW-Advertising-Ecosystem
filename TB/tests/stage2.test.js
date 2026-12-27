@@ -70,7 +70,7 @@ function createClient(baseUrl) {
 
 async function startWechat(t) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chengtao-wx-test-'));
-  const app = createWechatApp({ dbPath: path.join(tmpDir, 'wx.db'), publicDir: path.join(WX_ROOT, 'public') });
+  const app = createWechatApp({ dbPath: path.join(tmpDir, 'wx.db'), publicDir: path.join(WX_ROOT, 'public'), demoSeed: false });
   const baseUrl = await listen(app);
   t.after(async () => {
     await app.close();
@@ -83,6 +83,7 @@ async function withShop(t, wx, options = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chengtao-shop-test-'));
   const app = createApp({
     dbPath: path.join(tmpDir, 'shop.db'),
+    demoSeed: false,
     publicDir: path.join(tmpDir, 'public'),
     wxBaseUrl: wx.baseUrl,
     wxRedirectUri: TEST_REDIRECT_URI,

@@ -47,6 +47,19 @@ const DEMO_USERS = Object.freeze([
   }),
 ]);
 
+// Stage 4 演示生态：只在默认演示种子中追加，精简自动化测试仍使用上面的 6 个用户。
+const DEMO_MARKET_USERS = Object.freeze([
+  Object.freeze({ openid: 'mock_openid_bulu_007', unionid: 'mock_unionid_bulu_007', nickname: '步履', avatarColor: '#e59b2d' }),
+  Object.freeze({ openid: 'mock_openid_qimu_008', unionid: 'mock_unionid_qimu_008', nickname: '栖木', avatarColor: '#2f9e7a' }),
+  Object.freeze({ openid: 'mock_openid_shanye_009', unionid: 'mock_unionid_shanye_009', nickname: '山野', avatarColor: '#2f8fb3' }),
+  Object.freeze({ openid: 'mock_openid_baitao_010', unionid: 'mock_unionid_baitao_010', nickname: '白桃汽水', avatarColor: '#d85d8e' }),
+  Object.freeze({ openid: 'mock_openid_qingning_011', unionid: 'mock_unionid_qingning_011', nickname: '青柠', avatarColor: '#d85d8e' }),
+  Object.freeze({ openid: 'mock_openid_songguo_012', unionid: 'mock_unionid_songguo_012', nickname: '松果', avatarColor: '#e59b2d' }),
+  Object.freeze({ openid: 'mock_openid_wanfeng_013', unionid: 'mock_unionid_wanfeng_013', nickname: '晚风', avatarColor: '#2f8fb3' }),
+  Object.freeze({ openid: 'mock_openid_xinghe_014', unionid: 'mock_unionid_xinghe_014', nickname: '星河漫步', avatarColor: '#6d6ae6' }),
+  Object.freeze({ openid: 'mock_openid_lizi_015', unionid: 'mock_unionid_lizi_015', nickname: '栗子同学', avatarColor: '#d98b2b' }),
+]);
+
 const DEFAULT_CLIENTS = Object.freeze([
   Object.freeze({
     clientId: 'chengtao-demo-app',
@@ -127,19 +140,38 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_expires ON oauth_tokens(expires_at);
 `;
 
+const transactionDepths = new WeakMap();
+
+/**
+ * 执行事务。最外层使用 BEGIN IMMEDIATE / COMMIT；内层通过 SAVEPOINT 嵌套，
+ * 让批量种子可以在一个大事务里调用带事务的业务服务，同时保持失败整体回滚。
+ */
 function runInTransaction(db, work) {
-  db.exec('BEGIN IMMEDIATE');
+  const depth = transactionDepths.get(db) || 0;
+  const savepoint = `wx_nested_${depth}`;
+  if (depth === 0) db.exec('BEGIN IMMEDIATE');
+  else db.exec(`SAVEPOINT ${savepoint}`);
+  transactionDepths.set(db, depth + 1);
   try {
     const result = work();
-    db.exec('COMMIT');
+    if (depth === 0) db.exec('COMMIT');
+    else db.exec(`RELEASE SAVEPOINT ${savepoint}`);
     return result;
   } catch (error) {
     try {
-      db.exec('ROLLBACK');
+      if (depth === 0) {
+        db.exec('ROLLBACK');
+      } else {
+        db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+      }
     } catch {
       // 回滚失败时保留原始错误
     }
     throw error;
+  } finally {
+    if (depth === 0) transactionDepths.delete(db);
+    else transactionDepths.set(db, depth);
   }
 }
 
@@ -174,6 +206,7 @@ function normalizeClient(client) {
 
 function createDatabase(dbPath, options = {}) {
   const seed = options.seed !== false;
+  const demoSeed = options.demoSeed !== false;
   const clients = (options.clients || DEFAULT_CLIENTS).map(normalizeClient);
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
@@ -199,7 +232,8 @@ function createDatabase(dbPath, options = {}) {
          nickname = excluded.nickname,
          avatar_color = excluded.avatar_color`,
     );
-    for (const user of DEMO_USERS) {
+    const seedUsers = demoSeed ? [...DEMO_USERS, ...DEMO_MARKET_USERS] : DEMO_USERS;
+    for (const user of seedUsers) {
       insertUser.run(user.openid, user.unionid, user.nickname, user.avatarColor, now);
     }
 
@@ -223,9 +257,11 @@ function createDatabase(dbPath, options = {}) {
 
     seedAdPlatform(db, {
       members: normalizeMembers(options.members || undefined),
-      users: DEMO_USERS,
+      users: seedUsers,
+      demoSeed,
       nowMs: options.seedNowMs,
       tbBaseUrl: options.tbBaseUrl || options.demoAppUrl,
+      adUidSecret: options.adUidSecret,
       adminUsername: options.adminUsername,
       adminPassword: options.adminPassword,
     });
@@ -254,4 +290,4 @@ function createDatabase(dbPath, options = {}) {
   return db;
 }
 
-module.exports = { createDatabase, runInTransaction, DEFAULT_CLIENTS, DEMO_USERS };
+module.exports = { createDatabase, runInTransaction, DEFAULT_CLIENTS, DEMO_USERS, DEMO_MARKET_USERS };
