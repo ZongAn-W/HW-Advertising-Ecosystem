@@ -419,7 +419,7 @@ function createApp(options = {}) {
   const uploadDir = path.join(publicDir, 'images', 'uploads');
   fs.mkdirSync(uploadDir, { recursive: true });
   const seed = options.seed !== false;
-  const db = createDatabase(dbPath, { seed });
+  const db = createDatabase(dbPath, { seed, demoSeed: options.demoSeed });
   const secureCookie = process.env.COOKIE_SECURE === '1' ? '; Secure' : '';
 
   const wxBaseUrl = normalizeHttpUrl(

@@ -73,6 +73,7 @@ async function startServer() {
     fetchImpl,
     now: () => state.clock,
     seedNowMs: state.clock,
+    demoSeed: false,
   });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;

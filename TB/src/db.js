@@ -3,7 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { categories, products, merchants, MERCHANT_BY_CATEGORY } = require('./seed-data');
+const {
+  categories,
+  products,
+  merchants,
+  demoMerchants,
+  CORE_MERCHANT_BY_CATEGORY,
+  MERCHANT_BY_CATEGORY,
+} = require('./seed-data');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'shop.db');
 
@@ -189,7 +196,9 @@ function ensureColumn(db, table, column, definition) {
   }
 }
 
-function seedDatabase(db) {
+function seedDatabase(db, options = {}) {
+  const demoSeed = options.demoSeed !== false;
+  const categoryMerchant = demoSeed ? MERCHANT_BY_CATEGORY : CORE_MERCHANT_BY_CATEGORY;
   const now = new Date().toISOString();
   const insertCategory = db.prepare(`
     INSERT OR IGNORE INTO categories (id, slug, name, icon, description, accent, sort_order)
@@ -203,7 +212,7 @@ function seedDatabase(db) {
     INSERT OR IGNORE INTO merchants (id, wx_unionid, shop_name, description, status, bind_status, bind_error, created_at, updated_at)
     VALUES (?, ?, ?, ?, 'active', 'pending', NULL, ?, ?)
   `);
-  for (const merchant of merchants) {
+  for (const merchant of [...merchants, ...(demoSeed ? demoMerchants : [])]) {
     insertMerchant.run(merchant.id, merchant.wxUnionid, merchant.shopName, merchant.description || '', now, now);
   }
 
@@ -218,12 +227,12 @@ function seedDatabase(db) {
     if (existing) {
       // 旧阶段数据若缺商家归属（例如被手工改过），补齐归属；其他字段保持不动。
       db.prepare('UPDATE products SET merchant_id = ? WHERE id = ? AND (merchant_id IS NULL OR merchant_id = 0)')
-        .run(MERCHANT_BY_CATEGORY[product.categoryId] || 1, product.id);
+        .run(categoryMerchant[product.categoryId] || 1, product.id);
       continue;
     }
     insertProduct.run(
       product.id,
-      MERCHANT_BY_CATEGORY[product.categoryId] || 1,
+      categoryMerchant[product.categoryId] || 1,
       product.title,
       product.subtitle || '',
       product.description || '',
@@ -265,7 +274,7 @@ function upgradeExistingSchema(db) {
   }
 }
 
-function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
+function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH, options = {}) {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   }
@@ -281,7 +290,7 @@ function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   upgradeExistingSchema(db);
 
   // 兼容新结构但还没有 merchants 的老库：若 products.merchant_id 已存在但表是之前写的，不在这里猜测。
-  seedDatabase(db);
+  seedDatabase(db, { demoSeed: options.demoSeed });
   return db;
 }
 

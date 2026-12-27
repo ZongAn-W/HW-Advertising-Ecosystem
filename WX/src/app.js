@@ -64,6 +64,8 @@ function createApp(options = {}) {
     adminUsername: options.adminUsername,
     adminPassword: options.adminPassword,
     seedNowMs: options.seedNowMs,
+    demoSeed: options.demoSeed,
+    adUidSecret: options.adUidSecret,
     tbBaseUrl: options.tbBaseUrl || options.demoAppUrl || tbBaseUrl,
   });
   const adUidSecret = options.adUidSecret || DEFAULT_AD_UID_SECRET;

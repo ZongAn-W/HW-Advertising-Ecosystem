@@ -24,7 +24,7 @@ const AD_UID = {
 
 async function startServer(options = {}) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-interest-test-'));
-  const app = createApp({ dbPath: path.join(tempDir, 'wx-test.db'), ...options });
+  const app = createApp({ dbPath: path.join(tempDir, 'wx-test.db'), demoSeed: false, ...options });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   let closed = false;
