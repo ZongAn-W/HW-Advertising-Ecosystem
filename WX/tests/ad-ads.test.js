@@ -22,14 +22,14 @@ function createPartnerFixture(state) {
   const shops = { 1: '阿泽数码铺', 2: '小鹿美妆生活馆', 3: '南南好物铺' };
   const baseProducts = {
     1: [
-      { id: 1, title: '云感降噪头戴式蓝牙耳机', subtitle: '40小时长续航', category: '数码家电', priceCents: 26900, originalPriceCents: 39900, imageUrl: `${TB}/images/products/headphones.svg`, detailUrl: `${TB}/?product=1` },
-      { id: 2, title: '奶油风三模机械键盘', subtitle: '热插拔轴体', category: '数码家电', priceCents: 18900, originalPriceCents: 24900, imageUrl: `${TB}/images/products/keyboard.svg`, detailUrl: `${TB}/?product=2` },
+      { id: 1, title: '云感降噪无线蓝牙耳机', subtitle: '象牙白机身 · 拉链收纳盒随行', category: '数码家电', priceCents: 26900, originalPriceCents: 39900, imageUrl: `${TB}/images/products/headphones.jpg`, detailUrl: `${TB}/?product=1` },
+      { id: 2, title: '奶油风圆帽机械键盘', subtitle: '奶白圆形键帽 · 紧凑桌面布局', category: '数码家电', priceCents: 18900, originalPriceCents: 24900, imageUrl: `${TB}/images/products/keyboard.jpg`, detailUrl: `${TB}/?product=2` },
     ],
     2: [
-      { id: 8, title: '丝绒雾面口红', subtitle: '焦糖红棕', category: '美妆个护', priceCents: 6900, originalPriceCents: 10900, imageUrl: `${TB}/images/products/lipstick.svg`, detailUrl: `${TB}/?product=8` },
+      { id: 8, title: '复古正红丝绒口红', subtitle: '正红色调 · 丝绒雾面质地', category: '美妆个护', priceCents: 6900, originalPriceCents: 10900, imageUrl: `${TB}/images/products/lipstick.jpg`, detailUrl: `${TB}/?product=8` },
     ],
     3: [
-      { id: 10, title: '每日坚果混合礼盒', subtitle: '30袋独立装', category: '食品生鲜', priceCents: 6990, originalPriceCents: 9900, imageUrl: `${TB}/images/products/nuts.svg`, detailUrl: `${TB}/?product=10` },
+      { id: 10, title: '每日坚果果干分享装', subtitle: '酥脆坚果 · 酸甜果干 · 自然好滋味', category: '食品生鲜', priceCents: 6990, originalPriceCents: 9900, imageUrl: `${TB}/images/products/nuts.jpg`, detailUrl: `${TB}/?product=10` },
     ],
   };
   return async function fetchImpl(rawUrl) {
@@ -135,7 +135,7 @@ function draftBody(clock, overrides = {}) {
   return {
     productId: 1,
     title: '静音耳机新品推荐',
-    copy: '40 小时长续航，通勤路上也有自己的安静空间。',
+    copy: '轻巧随行，通勤路上也有自己的安静空间。',
     tags: ['数码家电', '蓝牙耳机', '降噪'],
     budgetLi: 100000,
     cpmLi: 20000,
@@ -191,7 +191,7 @@ test('角色隔离与演示数据：投放商仅见本店铺广告，管理员�
       { active: 2, pending: 1 },
     );
     assert.ok(adminList.data.ads[0].status === 'pending', '待审核广告排在列表最前');
-    assert.equal(adminList.data.ads[0].imageUrl, `${TB}/images/products/nuts.svg`);
+    assert.equal(adminList.data.ads[0].imageUrl, `${TB}/images/products/nuts.jpg`);
     const pendingOnly = await api(baseUrl, '/api/ad/admin/ads?status=pending&pageSize=1', { cookie: admin });
     assert.equal(pendingOnly.data.ads.length, 1);
     assert.equal(pendingOnly.data.pagination.total, 1);
@@ -225,10 +225,10 @@ test('创建草稿：校验商品归属与字段，按会员店铺生成快照�
     assert.equal(created.title, '机械键盘上新');
     assert.equal(created.tbMerchantId, 1);
     assert.equal(created.product.productId, 1);
-    assert.equal(created.product.title, '云感降噪头戴式蓝牙耳机');
+    assert.equal(created.product.title, '云感降噪无线蓝牙耳机');
     assert.equal(created.product.priceCents, 26900);
     assert.deepEqual(created.tags, ['数码家电', '蓝牙耳机', '降噪']);
-    assert.equal(created.imageUrl, `${TB}/images/products/headphones.svg`);
+    assert.equal(created.imageUrl, `${TB}/images/products/headphones.jpg`);
 
     const keyboard = await createDraft(baseUrl, aze.cookie, state, { productId: 2, title: '', cpmLi: 0, cpcLi: 300, budgetLi: 10 });
     assert.equal(keyboard.status, 'draft');
@@ -423,7 +423,7 @@ test('管理员审核：驳回必填原因、记录审计快照，驳回后投�
 
     const edited = await api(baseUrl, `/api/ad/advertiser/ads/${first.id}`, {
       method: 'PATCH', cookie: aze.cookie,
-      body: { title: '更正后的耳机推荐', copy: '长续航与降噪卖点已重新核对。', budgetLi: 120000, startAt: new Date(state.clock).toISOString(), endAt: new Date(state.clock + 10 * DAY).toISOString() },
+      body: { title: '更正后的耳机推荐', copy: '轻巧随行与降噪卖点已重新核对。', budgetLi: 120000, startAt: new Date(state.clock).toISOString(), endAt: new Date(state.clock + 10 * DAY).toISOString() },
     });
     assert.equal(edited.response.status, 200, edited.text);
     assert.equal(edited.data.ad.status, 'draft');
@@ -603,7 +603,7 @@ test('投放商选品接口：适配橙淘 partner 真实字段（categoryName /
     assert.equal(res.data.merchant.shopName, '阿泽数码铺');
     assert.equal(res.data.products.length, 2);
     assert.equal(res.data.products[0].category, '数码家电');
-    assert.equal(res.data.products[0].imageUrl, `${TB}/images/products/headphones.svg`);
+    assert.equal(res.data.products[0].imageUrl, `${TB}/images/products/headphones.jpg`);
     assert.equal(res.data.products[0].detailUrl, `${TB}/?product=1`);
     assert.equal(res.data.products[0].categoryName, undefined, '对外返回统一规范字段');
     assert.equal(res.data.products[0].image, undefined, '对外返回统一规范字段');

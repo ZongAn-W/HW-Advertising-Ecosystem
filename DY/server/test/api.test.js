@@ -369,9 +369,9 @@ test('搜索、话题、推荐与发现页聚合接口', async () => {
   assert.ok(byAuthor.data.total >= 1);
   assert.ok(byAuthor.data.items.every((v) => v.author.nickname.includes('阿泽') || v.title.includes('阿泽') || v.description.includes('阿泽')));
 
-  const byTag = await client.get('/api/videos?tag=' + encodeURIComponent('#城市漫游'));
+  const byTag = await client.get('/api/videos?tag=' + encodeURIComponent('#落日'));
   assert.equal(byTag.data.total, 1);
-  assert.ok(byTag.data.items[0].tags.includes('城市漫游'));
+  assert.ok(byTag.data.items[0].tags.includes('落日'));
 
   const empty = await client.get('/api/videos?q=zzzz_no_such_keyword');
   assert.equal(empty.data.total, 0);

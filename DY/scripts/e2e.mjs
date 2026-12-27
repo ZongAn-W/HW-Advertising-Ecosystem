@@ -6,7 +6,7 @@
  * playwright-core）。设置 E2E_SCREENSHOTS=1 时，会把验收截图写入根目录 docs/screenshots。
  *
  * 脚本使用真实浏览器完成两次独立的 OAuth 授权：先在橙淘以「山茶同学」身份查看
- * 丝绒雾面唇釉，再在映刻以同一微信账号登录；断言 WX 兴趣档案实时更新、映刻两个
+ * 复古正红丝绒口红，再在映刻以同一微信账号登录；断言 WX 兴趣档案实时更新、映刻两个
  * 广告位由默认兜底切换为美妆定向、曝光/点击流水与媒体收益真实入账。
  */
 import assert from 'node:assert/strict';
@@ -115,9 +115,9 @@ try {
   await page.waitForTimeout(4200);
 
   stage = 'TB 浏览商品';
-  await page.getByRole('button', { name: /丝绒雾面唇釉/ }).first().click();
-  await page.waitForFunction(() => document.body.innerText.includes('一抹成膜的丝绒雾面质地'));
-  ok('打开美妆个护商品「丝绒雾面唇釉」详情');
+  await page.getByRole('button', { name: /复古正红丝绒口红/ }).first().click();
+  await page.waitForFunction(() => document.body.innerText.includes('一抹显色饱满'));
+  ok('打开美妆个护商品「复古正红丝绒口红」详情');
   await page.waitForTimeout(1100);
   await shot(page, 'stage4-tb-beauty-browse.png');
 
@@ -172,13 +172,13 @@ try {
   const matchedBanner = (await banner.innerText()).replace(/\s+/g, ' ');
   const matchedFeed = (await feedAd.innerText()).replace(/\s+/g, ' ');
   assert.match(matchedBanner, /美妆个护/);
-  assert.match(matchedBanner, /一抹焦糖红棕，温柔又显白/);
+  assert.match(matchedBanner, /一抹复古正红，温柔又有气场/);
   assert.match(matchedBanner, /小鹿美妆生活馆/);
   assert.doesNotMatch(matchedBanner, /阿泽数码铺/);
-  assert.match(matchedFeed, /丝绒雾面唇釉/);
+  assert.match(matchedFeed, /复古正红丝绒口红/);
   assert.match(matchedFeed, /美妆个护/);
-  assert.doesNotMatch(matchedFeed, /云感降噪头戴式蓝牙耳机/);
-  ok('同一游客身份在微信登录后，两个广告位均由默认耳机兜底切换为美妆定向唇釉广告');
+  assert.doesNotMatch(matchedFeed, /云感降噪无线蓝牙耳机/);
+  ok('同一游客身份在微信登录后，两个广告位均由默认耳机兜底切换为美妆定向口红广告');
   await page.waitForTimeout(4600);
   await shot(page, 'stage4-dy-home-matched.png');
 
@@ -190,7 +190,7 @@ try {
   assert.ok(beforeClick.finance.platformFeeLi + beforeClick.finance.mediaIncomeLi === beforeClick.finance.grossLi, '平台服务费 + 媒体分成 = 广告主扣费');
   const adsBefore = await wxAdmin('/api/ad/admin/ads');
   const lipstickAd = adsBefore.ads.find((ad) => ad.id === 2);
-  assert.ok(lipstickAd.spentLi >= 44, '定向唇釉广告应已有曝光消耗（¥0.022/次）');
+  assert.ok(lipstickAd.spentLi >= 44, '定向口红广告应已有曝光消耗（¥0.022/次）');
   ok(`WX 已入账 ${beforeClick.events.impressions} 次有效曝光，流水 ${beforeClick.finance.ledgerCount} 笔，广告主扣费 ${beforeClick.finance.grossLi} 厘`);
 
   stage = 'DY 广告点击';
@@ -201,7 +201,7 @@ try {
     page.waitForURL((url) => url.origin === TB && url.searchParams.get('product') === '8', { timeout: 20000, waitUntil: 'load' }),
     page.locator('.ad-slot-banner .ad-banner-link').click(),
   ]);
-  await page.waitForFunction(() => document.body.innerText.includes('一抹成膜的丝绒雾面质地'));
+  await page.waitForFunction(() => document.body.innerText.includes('一抹显色饱满'));
   ok('点击映刻横幅广告 → WX 记录点击并 302 → 橙淘对应商品落地页（product=8）');
   await page.waitForTimeout(900);
   await shot(page, 'stage4-dy-click-landing-tb.png');
@@ -227,7 +227,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.ad-slot-discover')?.innerText.includes('小鹿美妆生活馆'), null, { timeout: 10000 });
   const discoverText = (await discoverAd.innerText()).replace(/\s+/g, ' ');
   assert.match(discoverText, /赞助推荐/);
-  assert.match(discoverText, /一抹焦糖红棕，温柔又显白/);
+  assert.match(discoverText, /一抹复古正红，温柔又有气场/);
   assert.match(discoverText, /美妆个护/);
   await discoverAd.scrollIntoViewIfNeeded();
   await page.waitForTimeout(2100);
@@ -268,7 +268,7 @@ try {
   console.log(`  微信身份：${buyer.label}（橙淘 + 映刻共用同一 WX unionid / ad_uid）`);
   console.log(`  广告请求 ${finalOverview.requests.filled}/${finalOverview.requests.total} 已填充 · 有效曝光 ${finalOverview.events.impressions} · 有效点击 ${finalOverview.events.clicks}`);
   console.log(`  广告主扣费 ¥${(finalOverview.finance.grossLi / 1000).toFixed(3)} = 平台服务费 ¥${(finalOverview.finance.platformFeeLi / 1000).toFixed(3)} + 媒体分成 ¥${(finalOverview.finance.mediaIncomeLi / 1000).toFixed(3)}`);
-  console.log(`  唇釉广告（ID 2）累计消耗 ${finalSpent} 厘 = ¥${(finalSpent / 1000).toFixed(3)}；流水 ${finalOverview.finance.ledgerCount} 笔`);
+  console.log(`  口红广告（ID 2）累计消耗 ${finalSpent} 厘 = ¥${(finalSpent / 1000).toFixed(3)}；流水 ${finalOverview.finance.ledgerCount} 笔`);
   console.log(`  通过 ${passed} 项端到端断言，用时 ${((Date.now() - started) / 1000).toFixed(1)}s`);
 } catch (error) {
   console.error(`\n✗ E2E 失败于「${stage}」（页面 ${page.url()}）`);

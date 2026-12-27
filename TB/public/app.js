@@ -9,22 +9,22 @@
   const WECHAT_PENDING_KEY = 'chengtao_wechat_pending_cart';
   const WECHAT_RETURN_PATHS = new Set(['/', '/cart', '/orders', '/merchant']);
   const PRESET_PRODUCT_IMAGES = [
-    ['headphones', '耳机', '/images/products/headphones.svg'],
-    ['speaker', '音箱', '/images/products/speaker.svg'],
-    ['keyboard', '键盘', '/images/products/keyboard.svg'],
-    ['sneakers', '运动鞋', '/images/products/sneakers.svg'],
-    ['bottle', '水壶', '/images/products/bottle.svg'],
-    ['yoga', '瑜伽垫', '/images/products/yoga.svg'],
-    ['hoodie', '卫衣', '/images/products/hoodie.svg'],
-    ['tote', '托特包', '/images/products/tote.svg'],
-    ['cleanser', '洁面', '/images/products/cleanser.svg'],
-    ['lipstick', '口红', '/images/products/lipstick.svg'],
-    ['perfume', '香水', '/images/products/perfume.svg'],
-    ['nuts', '坚果', '/images/products/nuts.svg'],
-    ['coffee', '咖啡', '/images/products/coffee.svg'],
-    ['orange', '鲜橙', '/images/products/orange.svg'],
-    ['lamp', '台灯', '/images/products/lamp.svg'],
-    ['mug', '马克杯', '/images/products/mug.svg'],
+    ['headphones', '耳机', '/images/products/headphones.jpg'],
+    ['speaker', '音箱', '/images/products/speaker.jpg'],
+    ['keyboard', '键盘', '/images/products/keyboard.jpg'],
+    ['sneakers', '运动鞋', '/images/products/sneakers.jpg'],
+    ['bottle', '水壶', '/images/products/bottle.jpg'],
+    ['yoga', '瑜伽垫', '/images/products/yoga.jpg'],
+    ['hoodie', '卫衣', '/images/products/hoodie.jpg'],
+    ['tote', '托特包', '/images/products/tote.jpg'],
+    ['cleanser', '洁面', '/images/products/cleanser.jpg'],
+    ['lipstick', '口红', '/images/products/lipstick.jpg'],
+    ['perfume', '香水', '/images/products/perfume.jpg'],
+    ['nuts', '坚果', '/images/products/nuts.jpg'],
+    ['coffee', '咖啡', '/images/products/coffee.jpg'],
+    ['orange', '鲜橙', '/images/products/orange.jpg'],
+    ['lamp', '台灯', '/images/products/lamp.jpg'],
+    ['mug', '马克杯', '/images/products/mug.jpg'],
   ];
 
   const SORT_OPTIONS = [
@@ -773,8 +773,8 @@
           <span class="hot-label">大家都在搜</span>
           <button type="button" data-action="quick-search" data-q="降噪耳机">降噪耳机</button>
           <button type="button" data-action="quick-search" data-q="机械键盘">机械键盘</button>
-          <button type="button" data-action="quick-search" data-q="挂耳咖啡">挂耳咖啡</button>
-          <button type="button" data-action="quick-search" data-q="香薰台灯">香薰台灯</button>
+          <button type="button" data-action="quick-search" data-q="手冲咖啡">手冲咖啡</button>
+          <button type="button" data-action="quick-search" data-q="床头台灯">床头台灯</button>
         </div>
         <div class="hero-perks">
           <div class="hero-perk">

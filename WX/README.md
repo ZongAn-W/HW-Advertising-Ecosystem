@@ -73,7 +73,7 @@ TB/data/shop.db                                              WX/data/wx.db      
 - `POST /api/ad/members/dy/serve`：调用方媒体会员 `dy`。输入 `slotCode`，可选 `adUid`（登录用户匿名标识，游客不带）与 `context`。校验广告位启用且属于媒体、广告状态 `active`、排期、预算、会员状态等，取用户兴趣快照与候选广告标签匹配；相关性优先，同分或兜底按预估价值（`cpm_li + 10 × cpc_li`）降序、`id` 升序。无兴趣/无可相关候选游客走确定性通用兜底；未填充明确返回 `filled:false`。请求落 `ad_requests` 并签发随机一次性凭证 `requestId`、TTL 默认 120 分钟，响应含创意渲染字段与匹配快照（WX 自己保存；DY 代理会过滤不下发）。
 - `POST /api/ad/members/dy/report`：输入 `{requestId,type:"impression"|"click",adUid?}`。校验凭证归属/未过期/对应请求用户、广告仍可投、媒体会员启用、上报时间窗（默认曝光 30 分钟、点击 120 分钟），事件表 `(request_id,type)` 唯一幂等。同一事件重复上报返回 `duplicate:true` 不再扣费。首次有效事件在 `BEGIN IMMEDIATE` 事务内重新检查状态、预算与单次价格：`gross = round(cpm_li/1000)`（曝光）或 `cpc_li`（点击），校验余额足够、原子增加 `spent_li`、写事件与账本；余额不足/失效则 `billable:false` 并给出原因，不写超预算流水。扣费达预算则惰性进入 `exhausted`，不再被投放。点击成功返回广告商品 `redirectUrl`。
 - 金额统一整数“厘”，`AD_PLATFORM_FEE_BPS` 默认 1000（10%）；每笔 `platform_fee_li = round(gross_li × bps / 10000)`，`media_income_li = gross_li - fee_li`，恒等 `gross = fee + mediaIncome`；`billing_ledger` 保存来源事件、广告/广告主/媒体/广告位、四维金额、创建时间、`settlement_id`。
-- 种子展示广告：阿泽耳机 `active` CPM 25000 厘/CPC 500 厘；小鹿唇釉 `active` CPM 22000/CPC 450；南南坚果 `pending` CPM 18000/CPC 380。新建广告默认出价 CPM 20000/CPC 500（可按输入调整）。
+- 种子展示广告：阿泽耳机 `active` CPM 25000 厘/CPC 500 厘；小鹿复古口红 `active` CPM 22000/CPC 450；南南坚果 `pending` CPM 18000/CPC 380。新建广告默认出价 CPM 20000/CPC 500（可按输入调整）。
 
 **结算**
 
@@ -154,7 +154,7 @@ TB/data/shop.db                                              WX/data/wx.db      
 | 行为兴趣 | `behavior_events`、`user_interests`、`interest_adjust_logs` | 事件幂等存档、ad_uid+标签兴趣分、变更原因/前后值审计 |
 | 投放计费 | `ad_requests`、`ad_events`、`billing_ledger`、`settlements` | 请求与匹配快照/随机凭证、曝光点击唯一事件/计费原因、可计费四维流水、媒体结算归属与状态 |
 
-种子：2 会员、1 管理员、3 投放商、1 广告位主、6 微信用户、3 广告位、3 广告（耳机/唇釉 active，坚果 pending）及审核记录。阶段 4 所有投放、事件、账本、结算表均由真实业务使用，无占位页或 501 接口。所有金额列是整数厘；时间 ISO 文本；外键/WAL 开启。
+种子：2 会员、1 管理员、3 投放商、1 广告位主、6 微信用户、3 广告位、3 广告（耳机/复古口红 active，坚果 pending）及审核记录。阶段 4 所有投放、事件、账本、结算表均由真实业务使用，无占位页或 501 接口。所有金额列是整数厘；时间 ISO 文本；外键/WAL 开启。
 
 安全要点：OAuth client secret、授权码、access token、控制台 session 均只保存哈希/摘要或用后不落前端；管理员密码 scrypt；会员 HMAC 恒定时间比较；广告商/媒体凭据服务端；控制台 CSP 仅同源资源、无内联脚本；HTML 输出转义；上传限类型/大小/真实文件头；数据库读写参数化、关键状态用事务。
 
@@ -210,7 +210,7 @@ node --test tests/oauth.test.js tests/ad-platform.test.js tests/ad-interests.tes
 
 ### 真实浏览器与三站验收
 
-- 阶段 4 从干净种子启动三站，Playwright-core + 本机 Edge 真实走通：山茶同学在 TB 浏览美妆产生兴趣→DY 游客兜底→WX OAuth 模拟授权→DY 登录后首页横幅+信息流匹配唇釉→点击 302 到 TB 同款商品详情→发现页原生广告可见曝光→管理员兴趣档案/账本核对，**13 项断言全部通过，0 JS 异常/console.error**。最终演示实库：请求7/填充7、有效曝光5、有效点击1、6 笔流水、总扣费 ¥0.566（平台费 ¥0.057、媒体收入 ¥0.509），唇釉广告累计消耗 ¥0.516。
+- 阶段 4 从干净种子启动三站，Playwright-core + 本机 Edge 真实走通：山茶同学在 TB 浏览美妆「复古正红丝绒口红」产生兴趣→DY 游客兜底阿泽耳机→WX OAuth 模拟授权→DY 登录后首页横幅+信息流匹配小鹿的复古口红广告→点击 302 到 TB 同款商品详情→发现页原生广告可见曝光→管理员兴趣档案/账本核对，**13 项断言全部通过，0 JS 异常/console.error**。最终演示实库：请求7/填充7、有效曝光5、有效点击1、6 笔流水、总扣费 ¥0.566（平台费 ¥0.057、媒体收入 ¥0.509），口红广告累计消耗 ¥0.516。完整商品/视频真实素材来源见根 `../docs/素材来源.md`。
 - WX 各角色财务页面真实截图已保存至根 `../docs/screenshots/stage4-*.png`：`stage4-admin-overview.png`、`stage4-admin-ledger.png`、`stage4-admin-settlements.png`、`stage4-settlement-create-modal.png`、`stage4-settle-confirm-modal.png`、`stage4-advertiser-stats.png`、`stage4-advertiser-ledger.png`、`stage4-publisher-stats.png`、`stage4-publisher-ledger.png`、`stage4-publisher-settlements.png`，以及最终联调 `stage4-wx-admin-interest-live.png`、`stage4-wx-admin-ledger-live.png`。
 - 阶段 1–3 历史真实浏览器验收（身份登录/会员、兴趣调整、商家运营、广告创建上传/驳回重提/通过暂停/下架、广告位 CRUD）回归保持通过；历史截图仍位于根 `docs/screenshots/stage1-*.png`、`stage2-*.png`、`stage3-*.png`。
 
