@@ -158,6 +158,7 @@
     checkoutBusy: false,
     lastOrderNo: null,
     cartDirty: false,
+    cartMotionFrom: null,
     pendingCart: null,
     wechatRedirecting: false,
     merchant: undefined,
@@ -229,6 +230,89 @@
   function plainYuan(cents) {
     const m = splitMoney(cents);
     return `${m.int}.${m.dec}`;
+  }
+
+  // FeelCurve · 数字滚动（animated-number）：金额变化时 420ms 从旧值补间到新值。
+  function cubicBezierProgress(x1, y1, x2, y2, x) {
+    const curve = (t, p1, p2) =>
+      3 * (1 - t) * (1 - t) * t * p1 + 3 * (1 - t) * t * t * p2 + t * t * t;
+    const targetX = Math.max(0, Math.min(1, x));
+    let t = targetX;
+    for (let i = 0; i < 6; i += 1) {
+      const distance = curve(t, x1, x2) - targetX;
+      if (Math.abs(distance) < 1e-6) break;
+      const slope =
+        3 * (1 - t) * (1 - t) * x1 +
+        6 * (1 - t) * t * (x2 - x1) +
+        3 * t * t * (1 - x2);
+      if (Math.abs(slope) < 1e-6) break;
+      t = Math.max(0, Math.min(1, t - distance / slope));
+    }
+    return curve(t, y1, y2);
+  }
+
+  function formatAnimatedMoney(cents, mode) {
+    const m = splitMoney(cents);
+    return mode === 'plain' ? `${m.int}.${m.dec}` : `¥${m.int}.${m.dec}`;
+  }
+
+  function moneyMotionAttrs(mode, fromCents, toCents) {
+    if (fromCents === undefined || fromCents === null) return '';
+    const from = Math.max(0, Math.round(Number(fromCents) || 0));
+    const to = Math.max(0, Math.round(Number(toCents) || 0));
+    if (from === to) return '';
+    return ` data-money-from="${from}" data-money-to="${to}" data-money-mode="${mode}"`;
+  }
+
+  function animateCartMoney(root) {
+    const motion = state.cartMotionFrom;
+    state.cartMotionFrom = null;
+    if (!motion || !root) return;
+    const nodes = Array.from(
+      root.querySelectorAll('[data-money-from][data-money-to]'),
+    );
+    if (!nodes.length) return;
+    const items = nodes
+      .map((node) => ({
+        node,
+        min: Number(node.dataset.moneyFrom) || 0,
+        max: Number(node.dataset.moneyTo) || 0,
+        mode: node.dataset.moneyMode === 'plain' ? 'plain' : 'yuan',
+        start: null,
+        done: false,
+      }))
+      .filter((item) => item.min !== item.max);
+    if (!items.length) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const item of items) {
+      item.node.textContent = formatAnimatedMoney(item.min, item.mode);
+    }
+    const duration = 420;
+    const frame = (now) => {
+      let active = false;
+      for (const item of items) {
+        if (item.done) continue;
+        if (!item.node.isConnected) {
+          item.done = true;
+          continue;
+        }
+        if (item.start === null) item.start = now;
+        const progress = Math.min(1, (now - item.start) / duration);
+        const eased = cubicBezierProgress(0.2, 0.8, 0.2, 1, progress);
+        const value =
+          progress >= 1
+            ? item.max
+            : Math.round(item.min + (item.max - item.min) * eased);
+        item.node.textContent = formatAnimatedMoney(value, item.mode);
+        if (progress >= 1) {
+          item.done = true;
+        } else {
+          active = true;
+        }
+      }
+      if (active) window.requestAnimationFrame(frame);
+    };
+    window.requestAnimationFrame(frame);
   }
 
   function compactNumber(value) {
@@ -1282,6 +1366,20 @@
   // Cart requests / actions
   // ------------------------------------------------------------------------
   function setCart(cart) {
+    const previous = state.cart;
+    state.cartMotionFrom =
+      previous && previous.summary && cart && cart.summary
+        ? {
+            subtotalCents: Number(previous.summary.subtotalCents) || 0,
+            totalCents: Number(previous.summary.totalCents) || 0,
+            lines: Object.fromEntries(
+              (previous.items || []).map((item) => [
+                Number(item.id),
+                Number(item.lineTotalCents) || 0,
+              ]),
+            ),
+          }
+        : null;
     state.cart = cart;
     state.cartCount = Number(cart?.summary?.totalQuantity) || 0;
     state.cartDirty = false;
@@ -1513,6 +1611,9 @@
     const out = Number(item.stock) <= 0;
     const maxQty = Math.max(0, Math.min(Number(item.stock) || 0, 99));
     const checked = Boolean(item.selected) && !out;
+    const previousLine = state.cartMotionFrom?.lines
+      ? state.cartMotionFrom.lines[Number(item.id)]
+      : undefined;
     let warning = '';
     if (out) warning = '已售罄，请移除后结算';
     else if (item.quantity > item.stock) warning = `库存不足，仅剩 ${item.stock} 件`;
@@ -1538,7 +1639,7 @@
             <button type="button" data-action="cart-increase" data-item-id="${item.id}" aria-label="增加数量" ${out || item.quantity >= maxQty ? 'disabled' : ''}>${icon('plus')}</button>
           </div>
           <button class="icon-btn" type="button" data-action="cart-remove" data-item-id="${item.id}" aria-label="移除 ${escapeHtml(item.title)}" title="移除商品">${icon('trash')}</button>
-          <strong class="cart-line-total">${yuan(item.lineTotalCents)}</strong>
+          <strong class="cart-line-total"${moneyMotionAttrs('yuan', previousLine, item.lineTotalCents)}>${yuan(item.lineTotalCents)}</strong>
         </div>
       </div>
     </li>`;
@@ -1546,6 +1647,7 @@
 
   function cartSummaryMarkup(cart) {
     const s = cart.summary;
+    const previous = state.cartMotionFrom || {};
     const hasSelection = s.selectedCount > 0 && s.subtotalCents > 0;
     let shippingBlock = '';
     if (hasSelection && s.shippingCents === 0) {
@@ -1571,13 +1673,13 @@
       <h2>订单小计</h2>
       <div class="summary-rows">
         <div class="summary-row"><span>已选商品</span><strong>${s.selectedCount} 种 · 共 ${s.selectedQuantity} 件</strong></div>
-        <div class="summary-row"><span>商品小计</span><strong>${yuan(s.subtotalCents)}</strong></div>
+        <div class="summary-row"><span>商品小计</span><strong${moneyMotionAttrs('yuan', previous.subtotalCents, s.subtotalCents)}>${yuan(s.subtotalCents)}</strong></div>
         <div class="summary-row"><span>运费</span><strong class="${s.subtotalCents > 0 && s.shippingCents === 0 ? 'is-free' : ''}">${escapeHtml(shippingText)}</strong></div>
       </div>
       ${shippingBlock}
       <div class="summary-total">
         <span>合计</span>
-        <strong><span class="price-symbol">¥</span>${m.int}.${m.dec}</strong>
+        <strong><span class="price-symbol">¥</span><span class="summary-total-amount"${moneyMotionAttrs('plain', previous.totalCents, s.totalCents)}>${m.int}.${m.dec}</span></strong>
       </div>
       <button class="btn btn-primary btn-block btn-lg" type="button" data-action="checkout" ${hasSelection ? '' : 'disabled'}>去结算（${s.selectedQuantity}）</button>
       <button class="btn btn-text btn-block" type="button" data-action="shop-now">继续逛逛</button>
@@ -1649,6 +1751,7 @@
         selectedAvailable.length < available.length;
       selectAll.disabled = available.length === 0;
     }
+    animateCartMoney(app);
   }
 
   // ------------------------------------------------------------------------
@@ -1712,7 +1815,13 @@
             <small class="field-hint">请填写 5-120 个字符的详细地址</small>
           </label>
           <p class="form-error" id="checkoutError" role="alert" hidden></p>
-          <button class="btn btn-primary btn-block btn-lg" id="checkoutSubmit" type="submit">提交订单 · ${yuan(s.totalCents)}</button>
+          <button class="btn btn-primary btn-block btn-lg checkout-submit" id="checkoutSubmit" type="submit">
+            <span class="checkout-submit__label">提交订单 · ${yuan(s.totalCents)}</span>
+            <span class="checkout-submit__loader" aria-hidden="true"><svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="10.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+            <svg class="checkout-submit__mark checkout-submit__mark--success" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path pathLength="1" d="m5 12.5 4.2 4.2L19 6.8"/></svg>
+            <svg class="checkout-submit__mark checkout-submit__mark--error" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path pathLength="1" d="m6 6 12 12M18 6 6 18"/></svg>
+            <span class="checkout-submit__status" role="status" aria-live="polite"></span>
+          </button>
           <p class="form-note">${icon('lock')}<span>本站为课程演示项目，不会产生真实支付与配送，请放心填写。</span></p>
         </form>
         <aside class="checkout-summary" aria-label="订单明细">
@@ -1726,6 +1835,35 @@
         </aside>
       </div>
     </div>`;
+  }
+
+  // FeelCurve · 提交按钮三段变形（submit-button）：真实请求决定成功或失败分支。
+  function setCheckoutButtonPhase(button, phase) {
+    if (!button) return;
+    button.classList.toggle('is-loading', phase === 'loading');
+    button.classList.toggle('is-success', phase === 'success');
+    button.classList.toggle('is-error', phase === 'error');
+    button.setAttribute('aria-busy', phase === 'loading' ? 'true' : 'false');
+    const status = button.querySelector('.checkout-submit__status');
+    if (status) {
+      status.textContent =
+        phase === 'loading'
+          ? '正在提交订单'
+          : phase === 'success'
+            ? '下单成功'
+            : phase === 'error'
+              ? '提交失败，请重试'
+              : '';
+    }
+    if (phase === 'error') {
+      window.setTimeout(() => {
+        if (button.isConnected && !state.checkoutBusy) {
+          button.classList.remove('is-error', 'is-loading');
+          button.setAttribute('aria-busy', 'false');
+          if (status) status.textContent = '';
+        }
+      }, 900);
+    }
   }
 
   async function handleCheckoutSubmit(form) {
@@ -1761,20 +1899,15 @@
       return;
     }
     state.checkoutBusy = true;
-    if (submit) {
-      submit.disabled = true;
-      submit.textContent = '提交中，请稍候…';
-    }
+    const startedAt = Date.now();
+    setCheckoutButtonPhase(submit, 'loading');
     const result = await api('/api/orders', {
       method: 'POST',
       body: { receiverName, phone, address },
     });
-    state.checkoutBusy = false;
     if (!result.ok) {
-      if (submit) {
-        submit.disabled = false;
-        submit.textContent = `提交订单 · ${yuan(state.cart?.summary?.totalCents || 0)}`;
-      }
+      state.checkoutBusy = false;
+      setCheckoutButtonPhase(submit, 'error');
       if (result.status === 401) {
         handleSessionExpired();
         return;
@@ -1797,6 +1930,17 @@
     state.ordersStatus = 'idle';
     state.lastOrderNo = result.data.order.orderNo;
     state.cartDirty = false;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const minimumLoading = reducedMotion ? 0 : 520;
+    const remainingLoading = Math.max(0, minimumLoading - (Date.now() - startedAt));
+    if (remainingLoading > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, remainingLoading));
+    }
+    if (submit && submit.isConnected) setCheckoutButtonPhase(submit, 'success');
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, reducedMotion ? 240 : 680),
+    );
+    state.checkoutBusy = false;
     closeModal();
     showToast('下单成功，订单已创建！', 'success');
     await navigate('/orders');

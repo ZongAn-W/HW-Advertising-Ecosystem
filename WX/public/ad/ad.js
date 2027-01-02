@@ -441,7 +441,7 @@
     const counts = ov && ov.ads ? ov.ads.counts : {};
     const pendingQueue = ov && ov.ads && Array.isArray(ov.ads.pendingQueue) ? ov.ads.pendingQueue : [];
     const pendingQueueHtml = pendingQueue.length
-      ? `<div class="ad-queue-list">${pendingQueue.map((ad) => `<a class="ad-queue-item" href="/ad/admin/ads?status=pending" data-link><span><strong>${esc(ad.title || '未命名广告')}</strong><small>${esc(ad.shopName || '—')} · 预算 ${formatYuan(ad.budgetLi)} · CPM ${formatYuan(ad.cpmLi)} / CPC ${formatYuan(ad.cpcLi)}</small></span>${icon('arrowRight')}</a>`).join('')}</div>`
+      ? `<div class="ad-queue-list ad-stagger-list">${pendingQueue.map((ad) => `<a class="ad-queue-item" href="/ad/admin/ads?status=pending" data-link><span><strong>${esc(ad.title || '未命名广告')}</strong><small>${esc(ad.shopName || '—')} · 预算 ${formatYuan(ad.budgetLi)} · CPM ${formatYuan(ad.cpmLi)} / CPC ${formatYuan(ad.cpcLi)}</small></span>${icon('arrowRight')}</a>`).join('')}</div>`
       : `<div class="ad-empty-state ad-empty-state--compact">${icon('shield')}<h3>待审核队列已清空</h3><p>投放商提交新的广告素材后会出现在这里。</p></div>`;
     const insights = ov && ov.insights ? ov.insights : {};
     const daily = Array.isArray(insights.daily) ? insights.daily : [];
