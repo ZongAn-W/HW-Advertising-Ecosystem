@@ -7,9 +7,10 @@
   <title>WX 广告投送 · 控制台</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/ad.css">
+  <link rel="stylesheet" href="/assets/growth.css">
 </head>
 <body class="ad-body">
-  <div id="adApp" class="ad-app" data-state="loading">
+  <div id="adApp" class="ad-app" data-state="loading" data-tb-app-url="__TB_APP_URL__">
     <div class="ad-boot" role="status" aria-live="polite">
       <span class="ad-boot-mark" aria-hidden="true">WX</span>
       <span class="ad-boot-spinner" aria-hidden="true"></span>
@@ -20,6 +21,7 @@
   <noscript>
     <div class="ad-noscript">广告投送控制台需要启用 JavaScript 才能使用。</div>
   </noscript>
+  <script src="/assets/growth.js" defer></script>
   <script src="/assets/ad.js" defer></script>
 </body>
 </html>

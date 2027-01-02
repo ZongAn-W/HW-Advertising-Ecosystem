@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/oauth.test.js tests/ad-platform.test.js tests/ad-interests.test.js tests/ad-ads.test.js tests/ad-delivery.test.js tests/ad-demo-seed.test.js tests/ad-insights.test.js"
+    "test": "node --disable-warning=ExperimentalWarning --test tests/oauth.test.js tests/ad-platform.test.js tests/ad-interests.test.js tests/ad-ads.test.js tests/ad-delivery.test.js tests/ad-demo-seed.test.js tests/ad-analytics.test.js tests/ad-attribution.test.js tests/ad-insights.test.js"
   },
   "engines": {
     "node": ">=22.5.0"

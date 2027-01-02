@@ -2,6 +2,7 @@
   'use strict';
 
   const app = document.getElementById('adApp');
+  const tbAppUrl = ((app && app.getAttribute('data-tb-app-url')) || 'http://127.0.0.1:3000').replace(/\/+$/, '');
   const ICONS = {
     grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -231,7 +232,11 @@
         </label>
         <button class="ad-btn ad-btn--primary ad-btn--block ad-btn--lg" type="submit"${disabled}>${state.loginBusy ? '<span class="ad-btn-spinner" aria-hidden="true"></span> 登录中…' : `${icon('shield')} 登录控制台`}</button>
       </form>
-      <div class="ad-demo-tip"><span class="ad-demo-dot"></span><span>本地演示账号：<code>admin</code> / <code>admin123456</code></span></div>`;
+      <div class="ad-demo-tip ad-demo-tip--action">
+        <span class="ad-demo-dot"></span>
+        <span>本地演示账号：<code>admin</code> / <code>admin123456</code></span>
+        <button class="ad-btn ad-btn--ghost ad-btn--sm ad-demo-login-btn" type="button" data-action="demo-admin-login"${disabled}>${state.loginBusy ? '登录中…' : `${icon('arrowRight')} 一键登录`}</button>
+      </div>`;
   }
 
   function wxUserSubtitle(user) {
@@ -239,8 +244,12 @@
     const parts = [];
     if (roles.includes('advertiser') && user.advertiser) parts.push(`${user.advertiser.shopName} · 广告投放商`);
     if (roles.includes('publisher') && user.publisher) parts.push(`${user.publisher.memberName} · 广告位提供者`);
-    if (parts.length === 0) return '普通微信用户 · 暂无控制台角色';
     return parts.join(' ｜ ');
+  }
+
+  function consoleWechatUsers() {
+    if (!Array.isArray(state.options)) return [];
+    return state.options.filter((user) => Array.isArray(user.roles) && user.roles.length > 0);
   }
 
   function wechatListHtml() {
@@ -251,22 +260,23 @@
     if (!state.options) {
       return `<div class="ad-wx-skeleton" aria-label="正在加载微信用户"><span></span><span></span><span></span><p>正在加载微信用户…</p></div>`;
     }
-    const items = state.options.map((user) => {
+    const users = consoleWechatUsers();
+    if (users.length === 0) {
+      return `<div class="ad-wx-hint">${icon('info')}<span>暂无可登录控制台的投放商或媒体方账号，请使用管理员登录。</span></div>`;
+    }
+    const items = users.map((user) => {
       const roles = Array.isArray(user.roles) ? user.roles : [];
-      const canLogin = roles.length > 0;
       const tags = [];
       if (roles.includes('advertiser')) tags.push('<span class="ad-tag ad-tag--amber">投放商</span>');
       if (roles.includes('publisher')) tags.push('<span class="ad-tag ad-tag--violet">媒体方</span>');
-      if (tags.length === 0) tags.push('<span class="ad-tag ad-tag--muted">消费者</span>');
-      return `<button type="button" class="ad-wx-item${canLogin ? '' : ' is-disabled'}" data-action="wx-login" data-id="${user.id}"${!canLogin || state.loginBusy ? ' disabled' : ''}>
+      return `<button type="button" class="ad-wx-item" data-action="wx-login" data-id="${user.id}"${state.loginBusy ? ' disabled' : ''}>
           <span class="ad-avatar wx-avatar ${esc(user.avatarClass)}">${esc(firstChar(user.nickname))}</span>
           <span class="ad-wx-info"><strong>${esc(user.nickname)}</strong><small>${esc(wxUserSubtitle(user))}</small></span>
           <span class="ad-wx-tags">${tags.join('')}</span>
         </button>`;
     }).join('');
-    return `<div class="ad-wx-hint">${icon('info')}<span>${state.loginBusy ? '正在验证并登录，请稍候…' : '模拟微信用户登录：选择已绑定平台角色的账号进入控制台。'}</span></div>
-      <div class="ad-wx-list">${items}</div>
-      <p class="ad-wx-footnote">普通消费者账号仅可登录橙淘或映刻，不进入广告平台控制台。</p>`;
+    return `<div class="ad-wx-hint">${icon('info')}<span>${state.loginBusy ? '正在验证并登录，请稍候…' : '模拟微信用户登录：仅展示已绑定投放商或广告位提供者角色的账号。'}</span></div>
+      <div class="ad-wx-list">${items}</div>`;
   }
 
   function loginCardHtml() {
@@ -308,7 +318,9 @@
     const res = await api('/api/ad/auth/options');
     state.optionsLoading = false;
     if (res.ok && res.data && Array.isArray(res.data.wechatUsers)) {
-      state.options = res.data.wechatUsers;
+      state.options = res.data.wechatUsers.filter(
+        (user) => Array.isArray(user.roles) && user.roles.length > 0,
+      );
       state.optionsError = '';
     } else {
       state.options = null;
@@ -356,6 +368,7 @@
   // ---------------------------------------------------------------------
   const ROUTES = {
     '/ad/admin': { role: 'admin', group: '总览', title: '平台总览', icon: 'dashboard', render: renderAdminOverview },
+    '/ad/admin/analytics': { role: 'admin', group: '经营增长', title: '经营增长分析', icon: 'chart', render: renderAdminGrowth },
     '/ad/admin/members': { role: 'admin', group: '平台运营', title: '会员管理', icon: 'users', render: renderAdminMembers },
     '/ad/admin/ads': { role: 'admin', group: '平台运营', title: '广告审核', icon: 'megaphone', render: renderAdminAds },
     '/ad/admin/interests': { role: 'admin', group: '平台运营', title: '兴趣档案', icon: 'tags', render: renderAdminInterests },
@@ -398,6 +411,24 @@
         <p>${esc(message || '发生了意外错误，请稍后重试。')}</p>
         <button class="ad-btn ad-btn--primary" type="button" data-action="refresh-page">${icon('refresh')} 重新加载</button>
       </div>`;
+  }
+
+  async function renderAdminGrowth(seq) {
+    const growth = window.WXGrowth;
+    if (!growth || typeof growth.render !== 'function') {
+      return pageErrorHtml('经营增长分析模块未能加载，请刷新页面后重试。');
+    }
+    return growth.render(seq, {
+      api,
+      areaChartHtml,
+      donutChartHtml,
+      esc,
+      firstChar,
+      fmtInt,
+      formatTime,
+      icon,
+      sessionLost,
+    });
   }
 
   async function renderAdminOverview() {
@@ -456,8 +487,8 @@
         </section>
       </div>` : '';
     return `<div class="ad-page-head">
-        <div><p class="ad-eyebrow">PLATFORM OVERVIEW</p><h1>平台总览</h1><p>欢迎回来，${esc(state.me.displayName)}。投放、上报、计费与结算已经连成闭环，实时掌握广告消耗与媒体收益。</p></div>
-        <div class="ad-head-actions"><a class="ad-btn ad-btn--ghost ad-btn--sm" href="/ad/admin/ledger" data-link>${icon('wallet')} 数据与账本</a><span class="ad-status-pill ad-status-pill--active">${icon('spark')} 阶段 4 已就绪</span></div>
+        <div><p class="ad-eyebrow">PLATFORM OVERVIEW</p><h1>平台总览</h1><p>欢迎回来，${esc(state.me.displayName)}。投放、上报、计费与结算已经连成闭环，现在进一步用经营增长分析看清每一分预算的回报。</p></div>
+        <div class="ad-head-actions"><a class="ad-btn ad-btn--primary ad-btn--sm" href="/ad/admin/analytics" data-link>${icon('chart')} 经营增长分析</a><a class="ad-btn ad-btn--ghost ad-btn--sm" href="/ad/admin/ledger" data-link>${icon('wallet')} 数据与账本</a><span class="ad-status-pill ad-status-pill--active">${icon('spark')} 阶段 5 已就绪</span></div>
       </div>
       ${!ov ? `<div class="ad-alert ad-alert--error">${icon('error')}<span>平台总览加载失败：${esc((res.data && res.data.message) || '请稍后重试')}</span></div>` : ''}
       <div class="ad-stat-grid ad-stat-grid--4">
@@ -497,7 +528,7 @@
             <div class="ad-roadmap-item"><span class="ad-stage-dot ad-stage-dot--active"></span><div><strong>阶段 2 · 行为与兴趣档案</strong><small>行为 Outbox · 半衰期兴趣分 · 审计日志</small></div><span class="ad-status-pill ad-status-pill--active">已就绪</span></div>
             <div class="ad-roadmap-item"><span class="ad-stage-dot ad-stage-dot--active"></span><div><strong>阶段 3 · 广告审核与精准投送</strong><small>素材审核 · 广告位管理 · 实时匹配与回传</small></div><span class="ad-status-pill ad-status-pill--active">已就绪</span></div>
             <div class="ad-roadmap-item"><span class="ad-stage-dot ad-stage-dot--active"></span><div><strong>阶段 4 · 计费与财务</strong><small>实时投送 · 幂等计费 · 四维账本 · 周期结算</small></div><span class="ad-status-pill ad-status-pill--active">已就绪</span></div>
-            <div class="ad-roadmap-item"><span class="ad-stage-dot"></span><div><strong>阶段 5 · 对账增强与经营报表</strong><small>账单导出 · 趋势洞察 · 对账增强</small></div><span class="ad-status-pill">规划中</span></div>
+            <div class="ad-roadmap-item"><span class="ad-stage-dot ad-stage-dot--active"></span><div><strong>阶段 5 · 经营增长数据中台</strong><small>转化漏斗 · 人群资产 · 留存与灰度实验 · 增长策略建议</small></div><span class="ad-status-pill ad-status-pill--active">已就绪</span></div>
           </div>
         </section>
       </div>`;
@@ -1263,7 +1294,7 @@
         const day = /^\d{4}-\d{2}-\d{2}/.test(point.date) ? point.date.slice(5, 10) : point.date;
         const tip = `${labels[j] || key} · ${day}：${format(point.value)}`;
         const dot = count <= 16 ? `<circle class="ad-area-dot ad-area-dot--${tone}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3.2"></circle>` : '';
-        return `${dot}<circle class="ad-area-hit" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="9"><title>${esc(tip)}</title></circle>`;
+        return `${dot}<circle class="ad-area-hit" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="9" data-tip="${esc(tip)}"></circle>`;
       }).join('');
       return layer;
     }).join('');
@@ -1324,7 +1355,7 @@
         const y = cursor - height;
         const format = typeof formats[j] === 'function' ? formats[j] : (config.money ? formatBillYuan : fmtInt);
         const share = total > 0 ? `${((value / total) * 100).toFixed(1)}%` : '0%';
-        marks += `<rect class="ad-stack-seg ad-stack-seg--${tones[j] || 'indigo'}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, height - 0.8).toFixed(1)}" rx="2.5"><title>${esc(`${labels[j] || key} · ${day}：${format(value)}（当日占比 ${share}）`)}</title></rect>`;
+        marks += `<rect class="ad-stack-seg ad-stack-seg--${tones[j] || 'indigo'}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, height - 0.8).toFixed(1)}" rx="2.5" data-tip="${esc(`${labels[j] || key} · ${day}：${format(value)}（当日占比 ${share}）`)}"></rect>`;
         cursor = y;
       });
       if (index % labelEvery === 0 || index === count - 1) {
@@ -1357,10 +1388,10 @@
         const share = `${(fraction * 100).toFixed(1)}%`;
         const tip = `${item.label}：${format(item.value)}（${share}）`;
         if (positives.length === 1) {
-          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}"><title>${esc(tip)}</title></circle>`;
+          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}" data-tip="${esc(tip)}"></circle>`;
         } else {
           const dash = fraction * circumference;
-          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}" stroke-dasharray="${dash.toFixed(2)} ${(circumference - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"><title>${esc(tip)}</title></circle>`;
+          segments += `<circle class="ad-donut-ring ad-donut-seg--${item.tone}" cx="90" cy="90" r="${radius}" stroke-dasharray="${dash.toFixed(2)} ${(circumference - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" data-tip="${esc(tip)}"></circle>`;
         }
         offset += fraction * circumference;
       });
@@ -1368,7 +1399,7 @@
     const centerValue = config.centerValue !== undefined ? config.centerValue : format(total);
     const legend = list.map((item) => {
       const share = total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '0.0%';
-      return `<div class="ad-donut-legend-row"><span class="ad-donut-name"><i class="ad-legend-dot ad-legend-dot--${item.tone}"></i><span title="${esc(item.label)}">${esc(item.label)}</span></span><strong>${esc(format(item.value))}</strong><small>${share}</small></div>`;
+      return `<div class="ad-donut-legend-row"><span class="ad-donut-name" data-tip="${esc(item.label)}：${esc(format(item.value))}，占 ${share}"><i class="ad-legend-dot ad-legend-dot--${item.tone}"></i><span>${esc(item.label)}</span></span><strong>${esc(format(item.value))}</strong><small>${share}</small></div>`;
     }).join('');
     return `<div class="ad-donut-layout"><div class="ad-donut" role="img" aria-label="${esc(config.ariaLabel || '构成占比图')}"><svg viewBox="0 0 180 180" aria-hidden="true"><circle class="ad-donut-ring ad-donut-base" cx="90" cy="90" r="${radius}"></circle>${segments}</svg><div class="ad-donut-center"><span>${esc(config.centerLabel || '合计')}</span><strong>${esc(centerValue)}</strong></div></div><div class="ad-donut-legend">${legend}</div></div>`;
   }
@@ -1392,7 +1423,7 @@
       const share = total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '0.0%';
       const width = Math.max(2.5, (item.value / max) * 100);
       const tone = item.tone || palette[index % palette.length];
-      return `<div class="ad-rank-row"><span class="ad-rank-index">${String(index + 1).padStart(2, '0')}</span><div class="ad-rank-main"><div class="ad-rank-meta"><span class="ad-rank-name" title="${esc(item.label)}">${esc(item.label)}</span><strong>${esc(format(item.value))}</strong></div><div class="ad-rank-track"><progress class="ad-rank-progress ad-rank-progress--${tone}" max="100" value="${width.toFixed(1)}" aria-label="${esc(item.label)}：${esc(format(item.value))}，占 ${share}">${share}</progress></div></div><span class="ad-rank-share">${share}</span></div>`;
+      return `<div class="ad-rank-row" data-tip="${esc(item.label)}：${esc(format(item.value))}，占 ${share}"><span class="ad-rank-index">${String(index + 1).padStart(2, '0')}</span><div class="ad-rank-main"><div class="ad-rank-meta"><span class="ad-rank-name">${esc(item.label)}</span><strong>${esc(format(item.value))}</strong></div><div class="ad-rank-track"><progress class="ad-rank-progress ad-rank-progress--${tone}" max="100" value="${width.toFixed(1)}" aria-label="${esc(item.label)}：${esc(format(item.value))}，占 ${share}">${share}</progress></div></div><span class="ad-rank-share">${share}</span></div>`;
     }).join('');
     return `<div class="ad-rank-list" role="list" aria-label="${esc(config.ariaLabel || '排行条形图')}">${body}</div>`;
   }
@@ -1442,7 +1473,7 @@
         const x = groupStart + j * (barW + gap);
         const y = baseY - height;
         const format = typeof formats[j] === 'function' ? formats[j] : fmtInt;
-        marks += `<rect class="ad-chart-bar ad-chart-bar--${tones[j] || 'indigo'}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${height.toFixed(1)}" rx="3"><title>${esc(`${labels[j] || key} · ${date}：${format(value)}`)}</title></rect>`;
+        marks += `<rect class="ad-chart-bar ad-chart-bar--${tones[j] || 'indigo'}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${height.toFixed(1)}" rx="3" data-tip="${esc(`${labels[j] || key} · ${date}：${format(value)}`)}"></rect>`;
       });
       if (index % labelEvery === 0 || index === count - 1) {
         const label = /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(5, 10) : date;
@@ -1701,7 +1732,7 @@
       products.push({ ...ad.product, id: ad.productId, unavailable: true });
     }
     if (!products.length) {
-      return `${head}<div class="ad-card ad-empty-state">${icon('store')}<h3>店铺暂无在售商品</h3><p>请先在橙淘商家中心上架商品，再回来创建广告。</p><a class="ad-btn ad-btn--ghost" href="http://127.0.0.1:8080/merchant" target="_blank" rel="noopener">前往橙淘商家中心 ${icon('external')}</a></div>`;
+      return `${head}<div class="ad-card ad-empty-state">${icon('store')}<h3>店铺暂无在售商品</h3><p>请先在橙淘商家中心上架商品，再回来创建广告。</p><a class="ad-btn ad-btn--ghost" href="${esc(tbAppUrl)}/merchant" target="_blank" rel="noopener">前往橙淘商家中心 ${icon('external')}</a></div>`;
     }
     const selectedId = ad ? Number(ad.productId) : Number(products[0].id);
     const selectedProduct = products.find((item) => Number(item.id) === selectedId) || products[0];
@@ -2964,6 +2995,12 @@
       state.loginTab = tab;
       state.loginError = '';
       renderLoginCard();
+      return;
+    }
+    if (action === 'demo-admin-login') {
+      if (state.loginBusy) return;
+      state.loginUsername = 'admin';
+      await doLogin({ mode: 'admin', username: 'admin', password: 'admin123456' });
       return;
     }
     if (action === 'wx-login') {

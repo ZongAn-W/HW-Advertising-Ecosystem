@@ -61,7 +61,7 @@ function normalizeAd(data) {
  * WX 不可用、无填充或接口异常时保持安静，不打断映刻正常内容体验。
  */
 export default function AdSlot({ slotCode, variant = 'feed', placementKey = '' }) {
-  const { user } = useApp();
+  const { user, authReady } = useApp();
   const [ad, setAd] = useState(null);
   const [dismissed, setDismissed] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
@@ -75,7 +75,6 @@ export default function AdSlot({ slotCode, variant = 'feed', placementKey = '' }
 
   useEffect(() => {
     let active = true;
-    const identity = user?.id == null ? 'guest' : `user:${user.id}`;
     setAd(null);
     setDismissed(false);
     setImageFailed(false);
@@ -83,6 +82,15 @@ export default function AdSlot({ slotCode, variant = 'feed', placementKey = '' }
     impressionInFlightRef.current = false;
     window.clearTimeout(impressionRetryRef.current);
 
+    // 先等待会话恢复完成：直接带回跳参数时，浏览器 Cookie 已能通过后端鉴权，
+    // 而 React 的 user 仍可能在首帧为 null。若此时按“游客”先请求一次，随后
+    // user 恢复又请求一次，就会把同一次页面访问误算成两次广告请求。
+    if (!authReady) {
+      return () => {
+        active = false;
+      };
+    }
+    const identity = user?.id == null ? 'guest' : `user:${user.id}`;
     requestServedAd(slotCode, `${identity}|${placementKey}`)
       .then((data) => {
         if (!active) return;
@@ -95,7 +103,7 @@ export default function AdSlot({ slotCode, variant = 'feed', placementKey = '' }
     return () => {
       active = false;
     };
-  }, [slotCode, user?.id, placementKey]);
+  }, [slotCode, user?.id, placementKey, authReady]);
 
   useEffect(
     () => () => {

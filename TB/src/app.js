@@ -17,6 +17,9 @@ const MAX_UPLOAD_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_UPLOAD_FILE_BYTES = 2 * 1024 * 1024;
 const PHONE_PATTERN = /^1[3-9]\d{9}$/;
 const AD_UID_PATTERN = /^u_[a-f0-9]{24}$/;
+const AD_CLICK_COOKIE = 'chengtao_ad_click';
+const AD_CLICK_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+const AD_CLICK_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 // 橙淘作为 OAuth 客户端连接 WX 目录里的模拟微信开放平台。
 const WECHAT_STATE_COOKIE = 'chengtao_wx_state';
@@ -375,7 +378,7 @@ function getOrderById(db, orderId) {
       `SELECT id, order_no AS orderNo, status, subtotal_cents AS subtotalCents,
               shipping_cents AS shippingCents, total_cents AS totalCents,
               receiver_name AS receiverName, receiver_phone AS receiverPhone,
-              receiver_address AS receiverAddress, created_at AS createdAt
+              receiver_address AS receiverAddress, ad_click_token AS adClickToken, created_at AS createdAt
        FROM orders WHERE id = ?`,
     )
     .get(orderId);
@@ -397,6 +400,8 @@ function getOrderById(db, orderId) {
       subtotalCents: Number(item.subtotalCents),
     }));
 
+  const conversion = db.prepare('SELECT status, attempts, last_error AS lastError, updated_at AS updatedAt FROM ad_conversion_outbox WHERE order_id = ?').get(orderId);
+
   return {
     id: Number(row.id),
     orderNo: row.orderNo,
@@ -409,6 +414,9 @@ function getOrderById(db, orderId) {
     receiverPhone: row.receiverPhone,
     receiverAddress: row.receiverAddress,
     createdAt: row.createdAt,
+    adAttribution: conversion
+      ? { tracked: true, status: conversion.status, attempts: Number(conversion.attempts) }
+      : null,
     items,
   };
 }
@@ -1523,7 +1531,10 @@ function createApp(options = {}) {
       const address = body.address.trim();
       if (address.length < 5 || address.length > 120) throw new HttpError(400, '收货地址需为 5-120 个字符');
 
+      const cookieClick = parseCookies(req)[AD_CLICK_COOKIE];
+      const adClickToken = typeof cookieClick === 'string' && AD_CLICK_PATTERN.test(cookieClick) ? cookieClick : null;
       let queuedOrderEvents = false;
+      let queuedConversion = false;
       const orderId = runInTransaction(db, () => {
         const cartRows = db
           .prepare(
@@ -1556,10 +1567,10 @@ function createApp(options = {}) {
           .prepare(
             `INSERT INTO orders
               (order_no, user_id, buyer_ad_uid, status, subtotal_cents, shipping_cents, total_cents, item_count,
-               receiver_name, receiver_phone, receiver_address, created_at)
-             VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+               receiver_name, receiver_phone, receiver_address, ad_click_token, created_at)
+             VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(orderNo, user.id, user.adUid || null, subtotalCents, shippingCents, totalCents, itemCount, receiverName, phone, address, nowIso);
+          .run(orderNo, user.id, user.adUid || null, subtotalCents, shippingCents, totalCents, itemCount, receiverName, phone, address, adClickToken, nowIso);
         const newOrderId = Number(info.lastInsertRowid);
 
         const insertItem = db.prepare(
@@ -1594,10 +1605,44 @@ function createApp(options = {}) {
             if (eventId) queuedOrderEvents = true;
           }
         }
+        // 购物车可跨店铺；仅与被点击广告落地商品同商家的明细计入成交归因。
+        // 金额由服务端从订单行重算，WX 还会按点击对应广告的商家做二次校验。
+        const adLanding = adClickToken
+          ? db.prepare('SELECT merchant_id FROM ad_click_landings WHERE click_token = ?').get(adClickToken)
+          : null;
+        const attributedRows = adLanding
+          ? cartRows.filter((row) => Number(row.merchantId) === Number(adLanding.merchant_id))
+          : [];
+        const attributedAmountLi = attributedRows.reduce(
+          (sum, row) => sum + Number(row.priceCents) * Number(row.quantity) * 10,
+          0,
+        );
+        if (adLanding && attributedRows.length > 0 && attributedAmountLi > 0) {
+          const conversionId = outbox.enqueueConversion(
+            {
+              orderId: newOrderId,
+              orderNo,
+              clickToken: adClickToken,
+              orderAmountLi: attributedAmountLi,
+              orderTotalLi: totalCents * 10,
+              occurredAt: nowIso,
+              items: cartRows.map((row) => ({
+                productId: Number(row.productId),
+                merchantId: Number(row.merchantId),
+                quantity: Number(row.quantity),
+                amountLi: Number(row.priceCents) * Number(row.quantity) * 10,
+                title: row.title,
+              })),
+            },
+            { dispatch: false },
+          );
+          if (conversionId) queuedConversion = true;
+        }
         return newOrderId;
       });
 
       if (queuedOrderEvents && outbox.autoStart !== false) outbox.dispatchSoon();
+      if (queuedConversion && outbox.autoStart !== false) outbox.dispatchSoon();
       const order = getOrderById(db, orderId);
       sendJson(res, 201, { order, cart: getCart(db, user.id) });
       return;
@@ -1681,9 +1726,12 @@ function createApp(options = {}) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    // 公网经 Cloudflare 代理时，代理会注入同账号的 Web Analytics beacon；仅在配置公网地址时放行。
+    const cfBeaconScript = publicBaseUrl ? ' https://static.cloudflareinsights.com' : '';
+    const cfBeaconConnect = publicBaseUrl ? ' https://cloudflareinsights.com' : '';
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'${cfBeaconScript}; connect-src 'self'${cfBeaconConnect}; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
     );
 
     try {
@@ -1693,6 +1741,29 @@ function createApp(options = {}) {
         pathname = decodeURIComponent(url.pathname);
       } catch {
         throw new HttpError(400, '请求路径无效');
+      }
+
+      const landingClick = (req.method === 'GET' || req.method === 'HEAD') && !pathname.startsWith('/api/')
+        ? url.searchParams.get('wx_click')
+        : null;
+      if (landingClick && AD_CLICK_PATTERN.test(landingClick)) {
+        // 广告落地页携带的一次性点击凭证写入 HttpOnly Cookie；后续下单由服务端读取并生成转化事件。
+        appendSetCookie(
+          res,
+          `${AD_CLICK_COOKIE}=${encodeURIComponent(landingClick)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${AD_CLICK_TTL_SECONDS}${secureCookie}`,
+        );
+        // 记录被点击广告的落地商品归属，供下单时区分跨店购物车中应归因给哪家商家的明细。
+        // 该上下文只用于计算上报金额；最终归因商家和金额仍由 WX 根据点击凭证重新校验。
+        const landingProductId = Number(url.searchParams.get('product'));
+        if (Number.isInteger(landingProductId) && landingProductId > 0) {
+          const landingProduct = db.prepare('SELECT id, merchant_id FROM products WHERE id = ?').get(landingProductId);
+          if (landingProduct) {
+            db.prepare(`
+              INSERT OR IGNORE INTO ad_click_landings (click_token, product_id, merchant_id, created_at)
+              VALUES (?, ?, ?, ?)
+            `).run(landingClick, Number(landingProduct.id), Number(landingProduct.merchant_id), new Date().toISOString());
+          }
+        }
       }
 
       if (pathname.startsWith('/api/')) {

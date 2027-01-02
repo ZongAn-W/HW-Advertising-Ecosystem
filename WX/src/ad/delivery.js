@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { MockError } = require('../http-utils');
 const { runInTransaction } = require('../db');
+const { effectiveScore } = require('./interests');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_RANGE_DAYS = 180;
@@ -15,12 +16,22 @@ function createDeliveryService({
   requestTtlMs,
   impressionWindowMs,
   feeBps,
+  frequencyCap,
+  frequencyWindowMs,
+  holdoutPercent,
+  attributionWindowMs,
+  holdoutSalt,
 }) {
   const getNow = typeof now === 'function' ? now : () => Date.now();
   const requestTtl = Number.isFinite(requestTtlMs) && requestTtlMs > 0 ? requestTtlMs : 120 * 60 * 1000;
   const impressionWindow =
     Number.isFinite(impressionWindowMs) && impressionWindowMs > 0 ? impressionWindowMs : 30 * 60 * 1000;
   const commissionBps = Number.isInteger(feeBps) && feeBps >= 0 && feeBps <= 10000 ? feeBps : 1000;
+  const frequencyLimit = Number.isInteger(frequencyCap) && frequencyCap >= 0 ? frequencyCap : 2;
+  const frequencyWindow = Number.isFinite(frequencyWindowMs) && frequencyWindowMs > 0 ? frequencyWindowMs : DAY_MS;
+  const holdoutRatio = Number.isFinite(holdoutPercent) && holdoutPercent >= 0 && holdoutPercent <= 100 ? holdoutPercent : 0;
+  const attributionWindow = Number.isFinite(attributionWindowMs) && attributionWindowMs > 0 ? attributionWindowMs : 7 * DAY_MS;
+  const experimentSalt = typeof holdoutSalt === 'string' && holdoutSalt ? holdoutSalt : 'wx-ad-holdout-v1';
 
   function nowMs() {
     return Number(getNow());
@@ -62,8 +73,14 @@ function createDeliveryService({
     }
   }
 
-  function chooseCandidate(candidates, interestMap) {
+  function chooseCandidate(candidates, interestMap, personalized = true) {
     if (!candidates.length) return null;
+    if (!personalized) {
+      const generic = candidates
+        .slice()
+        .sort((a, b) => adEstimatedValue(b) - adEstimatedValue(a) || a.id - b.id)[0];
+      return { ad: generic, matchScore: 0, isFallback: true };
+    }
     const ranked = candidates
       .map((ad) => ({
         ad,
@@ -88,6 +105,34 @@ function createDeliveryService({
     return { ad: fallback, matchScore: 0, isFallback: true };
   }
 
+  function experimentGroupFor(adUid, loggedIn, exposureKey) {
+    if (!loggedIn) return null;
+    if (holdoutRatio <= 0) return 'treatment';
+    // 真实请求按用户（或用户+会话）稳定分桶；演示回放按单次曝光分桶，让有限样本覆盖各兴趣组的实验/对照流量。
+    const digest = crypto.createHash('sha256').update(`${experimentSalt}:${adUid}:${exposureKey || 'user'}`).digest('hex');
+    const bucket = parseInt(digest.slice(0, 8), 16) % 100;
+    return bucket < holdoutRatio ? 'control' : 'treatment';
+  }
+
+  function parseSessionId(raw) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(raw)) {
+      throw new MockError(400, 'invalid_request', 'sessionId 必须是 8-64 位字母、数字、下划线或短横线');
+    }
+    return raw;
+  }
+
+  function appendClickToken(url, token) {
+    if (!url || !token) return url;
+    try {
+      const target = new URL(url);
+      target.searchParams.set('wx_click', token);
+      return target.toString();
+    } catch {
+      return url;
+    }
+  }
+
   function safeRedirectUrl(adRowOrSnapshot) {
     const snapshot =
       adRowOrSnapshot && typeof adRowOrSnapshot.product_snapshot_json === 'string'
@@ -99,7 +144,7 @@ function createDeliveryService({
 
   /* ------------------------------ 请求与匹配 ------------------------------ */
 
-  function serve(member, body = {}) {
+  function serve(member, body = {}, internal = {}) {
     if (!member || member.type !== 'media') {
       throw new MockError(403, 'member_key_mismatch', '该会员无权请求广告');
     }
@@ -113,30 +158,51 @@ function createDeliveryService({
     if (body.context !== undefined && body.context !== null && (typeof body.context !== 'string' || body.context.length > 64)) {
       throw new MockError(400, 'invalid_request', 'context 必须是长度不超过 64 的字符串');
     }
+    const sessionId = parseSessionId(body.sessionId);
+    const simulated = Boolean(internal && internal.simulation === true);
     const adUid = typeof body.adUid === 'string' && body.adUid.trim() ? body.adUid.trim() : null;
     const context = typeof body.context === 'string' ? body.context.trim() : '';
     const ms = nowMs();
     const stamp = iso(ms);
+    const requestId = crypto.randomUUID();
+    const expiresAt = iso(ms + requestTtl);
 
     const slot = db
       .prepare('SELECT id, member_id, code, status FROM ad_slots WHERE member_id = ? AND code = ?')
       .get(member.id, slotCode);
     const interestData = loadEffectiveInterests(adUid);
     const snapshotJson = JSON.stringify(interestData.map);
+    const experimentGroup = experimentGroupFor(adUid, interestData.loggedIn, sessionId || (simulated ? requestId : ''));
+    const detail = {
+      experimentGroup,
+      holdoutPercent: holdoutRatio,
+      excluded: { frequencyCap: 0, sessionSameAd: 0, sessionSameAdvertiser: 0 },
+      candidates: 0,
+      eligible: 0,
+    };
+
+    function recordRequest(adId, matchScore, isFallback, reason, detailValue = detail) {
+      db.prepare(
+        `INSERT INTO ad_requests
+          (id, member_id, slot_id, ad_id, ad_uid, logged_in, tags_snapshot_json, match_score, is_fallback,
+           session_id, experiment_group, decision_reason, decision_detail_json, simulated, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        requestId, member.id, slot.id, adId, adUid, interestData.loggedIn ? 1 : 0, snapshotJson,
+        matchScore, isFallback ? 1 : 0, sessionId, experimentGroup, reason, JSON.stringify(detailValue),
+        simulated ? 1 : 0, stamp, expiresAt,
+      );
+    }
 
     if (!slot) {
       return { ok: true, filled: false, reason: 'slot_not_found', slotCode, context };
     }
     if (slot.status !== 'active') {
-      db.prepare(
-        `INSERT INTO ad_requests
-          (id, member_id, slot_id, ad_id, ad_uid, logged_in, tags_snapshot_json, match_score, is_fallback, created_at, expires_at)
-         VALUES (?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?)`,
-      ).run(crypto.randomUUID(), member.id, slot.id, adUid, interestData.loggedIn ? 1 : 0, snapshotJson, stamp, iso(ms + requestTtl));
+      recordRequest(null, 0, false, 'slot_inactive');
       return { ok: true, filled: false, reason: 'slot_inactive', slotCode, context };
     }
 
-    const candidates = ads
+    const eligible = ads
       .getEligibleAds(ms)
       .filter(
         (ad) =>
@@ -152,31 +218,66 @@ function createDeliveryService({
           Array.isArray(ad.tags) &&
           ad.tags.length > 0,
       );
-    const chosen = chooseCandidate(candidates, interestData.map);
-    const requestId = crypto.randomUUID();
-    const expiresAt = iso(ms + requestTtl);
-
-    db.prepare(
-      `INSERT INTO ad_requests
-        (id, member_id, slot_id, ad_id, ad_uid, logged_in, tags_snapshot_json, match_score, is_fallback, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      requestId,
-      member.id,
-      slot.id,
-      chosen ? chosen.ad.id : null,
-      adUid,
-      interestData.loggedIn ? 1 : 0,
-      snapshotJson,
-      chosen ? chosen.matchScore : 0,
-      chosen && chosen.isFallback ? 1 : 0,
-      stamp,
-      expiresAt,
-    );
-
-    if (!chosen) {
-      return { ok: true, filled: false, reason: 'no_eligible_ad', slotCode, context };
+    detail.candidates = eligible.length;
+    detail.eligible = eligible.length;
+    let candidates = eligible.slice();
+    if (!simulated && candidates.length) {
+      const since = iso(ms - frequencyWindow);
+      if (adUid && frequencyLimit > 0) {
+        const seen = new Map(
+          db.prepare(
+            `SELECT ad_id, COUNT(*) AS total FROM ad_requests
+              WHERE ad_uid = ? AND simulated = 0 AND ad_id IS NOT NULL AND created_at >= ? AND created_at <= ?
+              GROUP BY ad_id`,
+          ).all(adUid, since, stamp).map((row) => [Number(row.ad_id), Number(row.total)]),
+        );
+        candidates = candidates.filter((ad) => {
+          if ((seen.get(Number(ad.id)) || 0) >= frequencyLimit) {
+            detail.excluded.frequencyCap += 1;
+            return false;
+          }
+          return true;
+        });
+      }
+      if (sessionId) {
+        const sessionRows = db.prepare(
+          `SELECT DISTINCT r.ad_id, a.advertiser_id
+             FROM ad_requests r JOIN ads a ON a.id = r.ad_id
+            WHERE r.session_id = ? AND r.simulated = 0 AND r.ad_id IS NOT NULL
+              AND r.created_at >= ? AND r.created_at <= ?`,
+        ).all(sessionId, since, stamp);
+        const seenAds = new Set(sessionRows.map((row) => Number(row.ad_id)));
+        const seenAdvertisers = new Set(sessionRows.map((row) => Number(row.advertiser_id)));
+        candidates = candidates.filter((ad) => {
+          if (seenAds.has(Number(ad.id))) {
+            detail.excluded.sessionSameAd += 1;
+            return false;
+          }
+          if (seenAdvertisers.has(Number(ad.advertiserId))) {
+            detail.excluded.sessionSameAdvertiser += 1;
+            return false;
+          }
+          return true;
+        });
+      }
     }
+    detail.eligible = candidates.length;
+
+    const chosen = chooseCandidate(candidates, interestData.map, experimentGroup !== 'control');
+    let decisionReason;
+    if (!chosen) {
+      if (!eligible.length) decisionReason = 'no_eligible_ad';
+      else if (detail.excluded.frequencyCap > 0) decisionReason = 'frequency_cap';
+      else if (detail.excluded.sessionSameAd > 0) decisionReason = 'session_ad_limit';
+      else if (detail.excluded.sessionSameAdvertiser > 0) decisionReason = 'session_advertiser_limit';
+      else decisionReason = 'no_eligible_ad';
+      recordRequest(null, 0, false, decisionReason);
+      return { ok: true, filled: false, reason: decisionReason, slotCode, context };
+    }
+    if (experimentGroup === 'control') decisionReason = 'control_holdout';
+    else if (chosen.isFallback) decisionReason = 'fallback_no_interest';
+    else decisionReason = 'targeted';
+    recordRequest(chosen.ad.id, chosen.matchScore, chosen.isFallback, decisionReason);
     const ad = chosen.ad;
     return {
       ok: true,
@@ -190,6 +291,8 @@ function createDeliveryService({
       sponsorName: ad.shopName || '',
       matchScore: chosen.matchScore,
       isFallback: chosen.isFallback,
+      decisionReason,
+      experimentGroup,
       expiresAt,
       slotCode: slot.code,
       context,
@@ -216,7 +319,7 @@ function createDeliveryService({
       billable: Boolean(existing.billable),
       unbillableReason: existing.unbillable_reason || null,
     };
-    if (existing.type === 'click') payload.redirectUrl = redirectUrl;
+    if (existing.type === 'click') payload.redirectUrl = appendClickToken(redirectUrl, existing.click_token);
     return payload;
   }
 
@@ -332,11 +435,12 @@ function createDeliveryService({
       }
 
       const billable = unbillableReason === null;
+      const clickToken = billable && type === 'click' ? crypto.randomBytes(18).toString('base64url') : null;
       const eventInfo = db
         .prepare(
           `INSERT INTO ad_events
-            (request_id, type, ad_id, slot_id, member_id, ad_uid, billable, unbillable_reason, occurred_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (request_id, type, ad_id, slot_id, member_id, ad_uid, billable, unbillable_reason, click_token, occurred_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           requestId,
@@ -347,6 +451,7 @@ function createDeliveryService({
           requestRow.ad_uid,
           billable ? 1 : 0,
           unbillableReason || '',
+          clickToken,
           stamp,
           stamp,
         );
@@ -380,9 +485,118 @@ function createDeliveryService({
         payload.grossLi = grossLi;
         payload.feeLi = feeLi;
         payload.mediaIncomeLi = mediaIncomeLi;
+        if (type === 'click') payload.clickToken = clickToken;
       }
-      if (type === 'click') payload.redirectUrl = redirectUrl;
+      if (type === 'click') payload.redirectUrl = appendClickToken(redirectUrl, clickToken);
       return payload;
+    });
+  }
+
+  function normalizeConversionItems(raw, merchantId) {
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) {
+      throw new MockError(400, 'invalid_conversion_items', 'items 必须是 1-50 条归因商品明细');
+    }
+    let sumLi = 0;
+    const items = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new MockError(400, 'invalid_conversion_items', '归因商品明细格式无效');
+      }
+      const productId = Number(item.productId);
+      const itemMerchantId = Number(item.merchantId);
+      const quantity = Number(item.quantity);
+      const amountLi = Number(item.amountLi);
+      if (!Number.isInteger(productId) || productId <= 0 || !Number.isInteger(itemMerchantId) || itemMerchantId <= 0 ||
+          !Number.isInteger(quantity) || quantity <= 0 || quantity > 999 ||
+          !Number.isInteger(amountLi) || amountLi <= 0) {
+        throw new MockError(400, 'invalid_conversion_items', '归因商品明细的商家、数量或金额无效');
+      }
+      // 一笔合并订单可能包含多个商家的商品；只把被点击广告所属商家的明细计入转化。
+      if (itemMerchantId !== merchantId) continue;
+      const title = typeof item.title === 'string' ? item.title.trim().slice(0, 100) : '';
+      sumLi += amountLi;
+      items.push({ productId, merchantId: itemMerchantId, quantity, amountLi, ...(title ? { title } : {}) });
+    }
+    if (items.length === 0) {
+      throw new MockError(422, 'conversion_item_mismatch', '订单中没有属于该广告电商商家的商品');
+    }
+    return { items, sumLi };
+  }
+
+  function serializeConversion(row) {
+    return {
+      id: Number(row.id),
+      clickEventId: Number(row.click_event_id),
+      clickToken: row.click_token,
+      adId: Number(row.ad_id),
+      advertiserId: Number(row.advertiser_id),
+      orderId: row.order_id,
+      orderAmountLi: Number(row.order_amount_li),
+      orderTotalLi: Number(row.order_total_li),
+      items: safeParse(row.items_json, []),
+      occurredAt: row.occurred_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  /**
+   * 电商会员用点击落地时携带的一次性 wx_click 凭证回报成交。
+   * 平台不信任前端金额/商品归属：明细必须由 TB 服务端根据订单生成，这里再做商家一致性与窗口校验。
+   */
+  function reportConversion(member, body = {}) {
+    if (!member || member.code !== 'tb' || member.type !== 'ecommerce') {
+      throw new MockError(403, 'member_key_mismatch', '仅橙淘电商会员可上报转化');
+    }
+    const clickToken = typeof body.clickToken === 'string' ? body.clickToken.trim() : '';
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(clickToken)) {
+      throw new MockError(400, 'invalid_click_token', 'clickToken 缺失或格式无效');
+    }
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+    if (!orderId || orderId.length > 64) throw new MockError(400, 'invalid_request', 'orderId 不能为空且不能超过 64 字符');
+    const orderAmountLi = Number(body.orderAmountLi);
+    const orderTotalLi = Number(body.orderTotalLi);
+    if (!Number.isInteger(orderAmountLi) || orderAmountLi <= 0 ||
+        !Number.isInteger(orderTotalLi) || orderTotalLi < 0) {
+      throw new MockError(400, 'invalid_request', '订单金额必须为合法的非负整数厘');
+    }
+    const nowValue = nowMs();
+    const stamp = iso(nowValue);
+    let occurredMs = nowValue;
+    if (body.occurredAt !== undefined && body.occurredAt !== null && body.occurredAt !== '') {
+      if (typeof body.occurredAt !== 'string') throw new MockError(400, 'invalid_request', 'occurredAt 必须是 ISO 时间');
+      occurredMs = Date.parse(body.occurredAt);
+      if (!Number.isFinite(occurredMs)) throw new MockError(400, 'invalid_request', 'occurredAt 不是合法时间');
+      if (occurredMs > nowValue + 5 * 60 * 1000) throw new MockError(400, 'invalid_conversion_time', '成交时间不能晚于当前时间');
+    }
+
+    return runInTransaction(db, () => {
+      const existing = db.prepare('SELECT * FROM conversion_events WHERE order_id = ?').get(orderId);
+      if (existing) {
+        return { ok: true, duplicate: true, conversion: serializeConversion(existing) };
+      }
+      const click = db.prepare('SELECT * FROM ad_events WHERE click_token = ?').get(clickToken);
+      if (!click) throw new MockError(404, 'click_not_found', '归因点击凭证不存在');
+      if (click.type !== 'click') throw new MockError(404, 'click_not_found', '归因点击凭证不存在');
+      if (!click.billable) throw new MockError(422, 'click_not_billable', '该点击未有效计费，不参与成交归因');
+      const clickMs = Date.parse(click.occurred_at);
+      if (occurredMs < clickMs) throw new MockError(422, 'conversion_before_click', '成交时间早于广告点击时间');
+      if (occurredMs - clickMs > attributionWindow) {
+        throw new MockError(422, 'conversion_window_expired', '成交时间超出归因窗口');
+      }
+      const ad = db.prepare('SELECT id, advertiser_id, tb_merchant_id FROM ads WHERE id = ?').get(click.ad_id);
+      if (!ad) throw new MockError(404, 'ad_not_found', '归因点击对应广告不存在');
+      const merchantId = Number(ad.tb_merchant_id);
+      const normalized = normalizeConversionItems(body.items, merchantId);
+      if (normalized.sumLi !== orderAmountLi) {
+        throw new MockError(422, 'conversion_amount_mismatch', '归因金额必须等于归因商品明细金额之和');
+      }
+      const info = db.prepare(
+        `INSERT INTO conversion_events
+          (click_event_id, click_token, ad_id, advertiser_id, order_id, order_amount_li, order_total_li, items_json, occurred_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(click.id, clickToken, ad.id, ad.advertiser_id, orderId, orderAmountLi, orderTotalLi, JSON.stringify(normalized.items), iso(occurredMs), stamp);
+      const row = db.prepare('SELECT * FROM conversion_events WHERE id = ?').get(Number(info.lastInsertRowid));
+      return { ok: true, duplicate: false, conversion: serializeConversion(row) };
     });
   }
 
@@ -598,18 +812,18 @@ function createDeliveryService({
     return keys;
   }
 
-  function buildSeries(fromIso, toIso, impressionRows, clickRows, costRows, requestRows, filledRows) {
+  function buildSeries(fromIso, toIso, impressionRows, clickRows, costRows, requestRows, filledRows, conversionRows) {
     const map = new Map();
     for (const key of dayKeys(fromIso, toIso)) {
       map.set(key, {
         date: key, impressions: 0, clicks: 0, costLi: 0,
-        requests: 0, filledRequests: 0,
+        requests: 0, filledRequests: 0, conversions: 0, attributedRevenueLi: 0,
       });
     }
     const ensure = (day) => {
       if (!map.has(day)) {
         if (map.size >= MAX_RANGE_DAYS + 2) return null;
-        map.set(day, { date: day, impressions: 0, clicks: 0, costLi: 0, requests: 0, filledRequests: 0 });
+        map.set(day, { date: day, impressions: 0, clicks: 0, costLi: 0, requests: 0, filledRequests: 0, conversions: 0, attributedRevenueLi: 0 });
       }
       return map.get(day);
     };
@@ -632,6 +846,13 @@ function createDeliveryService({
     for (const row of filledRows || []) {
       const item = ensure(row.day);
       if (item) item.filledRequests = Number(row.total);
+    }
+    for (const row of conversionRows || []) {
+      const item = ensure(row.day);
+      if (item) {
+        item.conversions = Number(row.total);
+        item.attributedRevenueLi = Number(row.revenue || 0);
+      }
     }
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
@@ -658,6 +879,19 @@ function createDeliveryService({
       .get(...args, range.from, range.to);
     const impressions = Number(totals.impressions);
     const clicks = Number(totals.clicks);
+    const costLi = Number(totals.cost);
+    const convWhere = adId ? 'c.ad_id = ?' : 'c.advertiser_id = ?';
+    const convArgs = adId ? [adId] : [Number(user.advertiser.id)];
+    const convTotals = db
+      .prepare(
+        `SELECT COUNT(*) AS conversions, COALESCE(SUM(c.order_amount_li), 0) AS revenue,
+                COALESCE(SUM(c.order_total_li), 0) AS paid
+           FROM conversion_events c
+          WHERE ${convWhere} AND c.occurred_at >= ? AND c.occurred_at <= ?`,
+      )
+      .get(...convArgs, range.from, range.to);
+    const conversions = Number(convTotals.conversions);
+    const attributedRevenueLi = Number(convTotals.revenue);
     const stats = {
       range: range.range,
       from: range.from,
@@ -665,15 +899,21 @@ function createDeliveryService({
       impressions,
       clicks,
       ctr: impressions > 0 ? round2((clicks / impressions) * 100) : 0,
-      costLi: Number(totals.cost),
+      costLi,
       averageCpmLi: impressions > 0 ? Math.round((Number(totals.cost) * 1000) / impressions) : 0,
       averageCpcLi: clicks > 0 ? Math.round(Number(totals.cost) / clicks) : 0,
+      conversions,
+      conversionRate: clicks > 0 ? round2((conversions / clicks) * 100) : 0,
+      attributedRevenueLi,
+      attributedOrderPaidLi: Number(convTotals.paid),
+      roas: costLi > 0 ? round2(attributedRevenueLi / costLi) : 0,
+      averageCpaLi: conversions > 0 ? Math.round(costLi / conversions) : 0,
     };
-    return { range, whose, args, stats };
+    return { range, whose, args, convWhere, convArgs, stats };
   }
 
   function advertiserStats(user, query = {}) {
-    const { range, whose, args, stats } = computeAdvertiserStats(user, null, query);
+    const { range, whose, args, convWhere, convArgs, stats } = computeAdvertiserStats(user, null, query);
     const advertiserId = Number(user.advertiser.id);
     const adSums = db
       .prepare(
@@ -720,6 +960,29 @@ function createDeliveryService({
         adId: Number(row.adId), title: row.title, status: row.status,
         impressions: Number(row.impressions), clicks: Number(row.clicks), costLi: Number(row.costLi),
       }));
+    const convRows = db
+      .prepare(
+        `SELECT substr(c.occurred_at, 1, 10) AS day, COUNT(*) AS total,
+                COALESCE(SUM(c.order_amount_li), 0) AS revenue
+           FROM conversion_events c
+          WHERE ${convWhere} AND c.occurred_at >= ? AND c.occurred_at <= ?
+          GROUP BY day`,
+      )
+      .all(...convArgs, range.from, range.to);
+    const convByAd = new Map(
+      db.prepare(
+        `SELECT c.ad_id AS adId, COUNT(*) AS conversions, COALESCE(SUM(c.order_amount_li), 0) AS revenue
+           FROM conversion_events c
+          WHERE ${convWhere} AND c.occurred_at >= ? AND c.occurred_at <= ?
+          GROUP BY c.ad_id`,
+      ).all(...convArgs, range.from, range.to).map((row) => [Number(row.adId), row]),
+    );
+    for (const item of topAds) {
+      const conv = convByAd.get(item.adId);
+      item.conversions = Number(conv ? conv.conversions : 0);
+      item.attributedRevenueLi = Number(conv ? conv.revenue : 0);
+      item.roas = item.costLi > 0 ? round2(item.attributedRevenueLi / item.costLi) : 0;
+    }
     return {
       ok: true,
       stats: {
@@ -730,7 +993,7 @@ function createDeliveryService({
         totalBudgetLi: Number(adSums.budget),
         totalSpentLi: Number(adSums.spent),
       },
-      series: buildSeries(range.from, range.to, impRows, clickRows, costRows),
+      series: buildSeries(range.from, range.to, impRows, clickRows, costRows, null, null, convRows),
       topAds,
     };
   }
@@ -744,7 +1007,7 @@ function createDeliveryService({
       throw error;
     }
     const numericAdId = Number(adId);
-    const { range, whose, args, stats } = computeAdvertiserStats(user, numericAdId, query);
+    const { range, whose, args, convWhere, convArgs, stats } = computeAdvertiserStats(user, numericAdId, query);
     const impRows = db
       .prepare(
         `SELECT substr(l.created_at, 1, 10) AS day, COUNT(*) AS total
@@ -766,6 +1029,15 @@ function createDeliveryService({
           GROUP BY day`,
       )
       .all(...args, range.from, range.to);
+    const convRows = db
+      .prepare(
+        `SELECT substr(c.occurred_at, 1, 10) AS day, COUNT(*) AS total,
+                COALESCE(SUM(c.order_amount_li), 0) AS revenue
+           FROM conversion_events c
+          WHERE ${convWhere} AND c.occurred_at >= ? AND c.occurred_at <= ?
+          GROUP BY day`,
+      )
+      .all(...convArgs, range.from, range.to);
     return {
       ok: true,
       ad: adPayload.ad || adPayload,
@@ -774,7 +1046,7 @@ function createDeliveryService({
         budgetLi: Number(adPayload.ad ? adPayload.ad.budgetLi : adPayload.budgetLi || 0),
         spentLi: Number(adPayload.ad ? adPayload.ad.spentLi : adPayload.spentLi || 0),
       },
-      series: buildSeries(range.from, range.to, impRows, clickRows, costRows),
+      series: buildSeries(range.from, range.to, impRows, clickRows, costRows, null, null, convRows),
     };
   }
 
@@ -913,6 +1185,478 @@ function createDeliveryService({
     };
   }
 
+  /* ------------------------------ 增长数据中台 ------------------------------ */
+
+  /**
+   * 管理员的经营分析汇总。所有数字都从请求、事件、账本、归因与行为明细实时聚合；
+   * 人群标签使用当前有效兴趣分（与线上兴趣衰减规则一致），相似人群仅按兴趣相似度扩展。
+   */
+  function adminAnalytics(query = {}) {
+    const requestedRange = typeof query.range === 'string' && query.range ? query.range : '14d';
+    const range = resolveRange({ range: requestedRange });
+    const { from, to } = range;
+    const reportNow = nowMs();
+    const generatedAt = iso(reportNow);
+    const overviewInsights = adminOverview().insights;
+    const percent = (numerator, denominator) => (denominator > 0 ? round2((numerator / denominator) * 100) : 0);
+    const yuanText = (li) => `¥${(Number(li || 0) / 1000).toFixed(3)}`;
+
+    /* ----- 1. 每日经营序列 ----- */
+    const days = dayKeys(from, to);
+    const dailyMap = new Map(days.map((day) => [day, {
+      date: day, requests: 0, filledRequests: 0, impressions: 0, clicks: 0,
+      costLi: 0, platformFeeLi: 0, mediaIncomeLi: 0, conversions: 0,
+      attributedRevenueLi: 0, attributedOrderPaidLi: 0,
+    }]));
+    for (const row of db.prepare(
+      `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN ad_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS filledRequests
+         FROM ad_requests WHERE created_at >= ? AND created_at <= ? GROUP BY day`,
+    ).all(from, to)) {
+      const point = dailyMap.get(row.day);
+      if (point) {
+        point.requests = Number(row.requests);
+        point.filledRequests = Number(row.filledRequests);
+      }
+    }
+    for (const row of db.prepare(
+      `SELECT substr(created_at, 1, 10) AS day,
+              COALESCE(SUM(CASE WHEN type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+              COALESCE(SUM(CASE WHEN type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+              COALESCE(SUM(gross_li), 0) AS costLi,
+              COALESCE(SUM(platform_fee_li), 0) AS platformFeeLi,
+              COALESCE(SUM(media_income_li), 0) AS mediaIncomeLi
+         FROM billing_ledger WHERE created_at >= ? AND created_at <= ? GROUP BY day`,
+    ).all(from, to)) {
+      const point = dailyMap.get(row.day);
+      if (point) {
+        point.impressions = Number(row.impressions);
+        point.clicks = Number(row.clicks);
+        point.costLi = Number(row.costLi);
+        point.platformFeeLi = Number(row.platformFeeLi);
+        point.mediaIncomeLi = Number(row.mediaIncomeLi);
+      }
+    }
+    for (const row of db.prepare(
+      `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS conversions,
+              COALESCE(SUM(order_amount_li), 0) AS attributedRevenueLi,
+              COALESCE(SUM(order_total_li), 0) AS attributedOrderPaidLi
+         FROM conversion_events WHERE occurred_at >= ? AND occurred_at <= ? GROUP BY day`,
+    ).all(from, to)) {
+      const point = dailyMap.get(row.day);
+      if (point) {
+        point.conversions = Number(row.conversions);
+        point.attributedRevenueLi = Number(row.attributedRevenueLi);
+        point.attributedOrderPaidLi = Number(row.attributedOrderPaidLi);
+      }
+    }
+    const daily = Array.from(dailyMap.values()).map((point) => ({
+      ...point,
+      fillRate: percent(point.filledRequests, point.requests),
+      ctr: percent(point.clicks, point.impressions),
+      cvr: percent(point.conversions, point.clicks),
+      roas: point.costLi > 0 ? round2(point.attributedRevenueLi / point.costLi) : 0,
+    }));
+    const totals = daily.reduce((sum, point) => {
+      for (const key of [
+        'requests', 'filledRequests', 'impressions', 'clicks', 'costLi',
+        'platformFeeLi', 'mediaIncomeLi', 'conversions', 'attributedRevenueLi',
+        'attributedOrderPaidLi',
+      ]) sum[key] += point[key];
+      return sum;
+    }, {
+      requests: 0, filledRequests: 0, impressions: 0, clicks: 0, costLi: 0,
+      platformFeeLi: 0, mediaIncomeLi: 0, conversions: 0, attributedRevenueLi: 0,
+      attributedOrderPaidLi: 0,
+    });
+    const reach = db.prepare(
+      `SELECT COUNT(DISTINCT CASE WHEN ad_uid IS NOT NULL THEN ad_uid END) AS reachedUsers
+         FROM ad_requests WHERE created_at >= ? AND created_at <= ?`,
+    ).get(from, to);
+    const stats = {
+      ...totals,
+      fillRate: percent(totals.filledRequests, totals.requests),
+      ctr: percent(totals.clicks, totals.impressions),
+      cvr: percent(totals.conversions, totals.clicks),
+      roas: totals.costLi > 0 ? round2(totals.attributedRevenueLi / totals.costLi) : 0,
+      roiPercent: totals.costLi > 0 ? round2(((totals.attributedRevenueLi - totals.costLi) / totals.costLi) * 100) : 0,
+      cpaLi: totals.conversions > 0 ? Math.round(totals.costLi / totals.conversions) : 0,
+      aovLi: totals.conversions > 0 ? Math.round(totals.attributedRevenueLi / totals.conversions) : 0,
+      rpmLi: totals.impressions > 0 ? Math.round((totals.attributedRevenueLi * 1000) / totals.impressions) : 0,
+      averageCpmLi: totals.impressions > 0 ? Math.round((totals.costLi * 1000) / totals.impressions) : 0,
+      averageCpcLi: totals.clicks > 0 ? Math.round(totals.costLi / totals.clicks) : 0,
+      reachedUsers: Number(reach.reachedUsers || 0),
+    };
+
+    /* ----- 2. 转化漏斗与品类经营效率 ----- */
+    const funnel = [
+      { key: 'requests', label: '广告请求', count: totals.requests },
+      { key: 'filled', label: '成功填充', count: totals.filledRequests },
+      { key: 'impressions', label: '有效曝光', count: totals.impressions },
+      { key: 'clicks', label: '有效点击', count: totals.clicks },
+      { key: 'conversions', label: '归因成交', count: totals.conversions },
+    ].map((stage, index, list) => ({
+      ...stage,
+      rateFromPrevious: index === 0 ? 100 : percent(stage.count, list[index - 1].count),
+      rateFromStart: percent(stage.count, list[0].count),
+    }));
+    const byCategory = db.prepare(
+      `SELECT COALESCE(NULLIF(a.category, ''), '其他') AS category,
+              COUNT(DISTINCT l.ad_id) AS ads,
+              COALESCE(SUM(CASE WHEN l.type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+              COALESCE(SUM(CASE WHEN l.type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+              COALESCE(SUM(l.gross_li), 0) AS costLi,
+              COALESCE(SUM(l.media_income_li), 0) AS mediaIncomeLi
+         FROM billing_ledger l JOIN ads a ON a.id = l.ad_id
+        WHERE l.created_at >= ? AND l.created_at <= ?
+        GROUP BY category ORDER BY costLi DESC, impressions DESC`,
+    ).all(from, to).map((row) => ({
+      category: row.category, ads: Number(row.ads), impressions: Number(row.impressions),
+      clicks: Number(row.clicks), costLi: Number(row.costLi), mediaIncomeLi: Number(row.mediaIncomeLi),
+      conversions: 0, attributedRevenueLi: 0,
+    }));
+    const categoryIndex = new Map(byCategory.map((item) => [item.category, item]));
+    for (const row of db.prepare(
+      `SELECT COALESCE(NULLIF(a.category, ''), '其他') AS category, COUNT(*) AS conversions,
+              COALESCE(SUM(c.order_amount_li), 0) AS attributedRevenueLi
+         FROM conversion_events c JOIN ads a ON a.id = c.ad_id
+        WHERE c.occurred_at >= ? AND c.occurred_at <= ? GROUP BY category`,
+    ).all(from, to)) {
+      const item = categoryIndex.get(row.category);
+      if (item) {
+        item.conversions = Number(row.conversions);
+        item.attributedRevenueLi = Number(row.attributedRevenueLi);
+      }
+    }
+    for (const item of byCategory) {
+      item.ctr = percent(item.clicks, item.impressions);
+      item.cvr = percent(item.conversions, item.clicks);
+      item.ctrFromStart = percent(item.clicks, totals.impressions);
+      item.cvrFromClick = item.cvr;
+      item.roas = item.costLi > 0 ? round2(item.attributedRevenueLi / item.costLi) : 0;
+      item.cpaLi = item.conversions > 0 ? Math.round(item.costLi / item.conversions) : 0;
+    }
+
+    const advertisers = db.prepare(
+      `SELECT adv.id AS advertiserId, adv.shop_name AS shopName,
+              COUNT(DISTINCT l.ad_id) AS ads,
+              COALESCE(SUM(CASE WHEN l.type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+              COALESCE(SUM(CASE WHEN l.type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+              COALESCE(SUM(l.gross_li), 0) AS costLi
+         FROM billing_ledger l JOIN advertiser_accounts adv ON adv.id = l.advertiser_id
+        WHERE l.created_at >= ? AND l.created_at <= ? GROUP BY adv.id`,
+    ).all(from, to).map((row) => ({
+      advertiserId: Number(row.advertiserId), shopName: row.shopName, ads: Number(row.ads),
+      impressions: Number(row.impressions), clicks: Number(row.clicks), costLi: Number(row.costLi),
+      conversions: 0, attributedRevenueLi: 0,
+    }));
+    const advertiserIndex = new Map(advertisers.map((item) => [item.advertiserId, item]));
+    for (const row of db.prepare(
+      `SELECT advertiser_id AS advertiserId, COUNT(*) AS conversions,
+              COALESCE(SUM(order_amount_li), 0) AS attributedRevenueLi
+         FROM conversion_events WHERE occurred_at >= ? AND occurred_at <= ? GROUP BY advertiser_id`,
+    ).all(from, to)) {
+      const item = advertiserIndex.get(Number(row.advertiserId));
+      if (item) {
+        item.conversions = Number(row.conversions);
+        item.attributedRevenueLi = Number(row.attributedRevenueLi);
+      }
+    }
+    for (const item of advertisers) {
+      item.ctr = percent(item.clicks, item.impressions);
+      item.cvr = percent(item.conversions, item.clicks);
+      item.roas = item.costLi > 0 ? round2(item.attributedRevenueLi / item.costLi) : 0;
+    }
+    advertisers.sort((a, b) => b.attributedRevenueLi - a.attributedRevenueLi || b.costLi - a.costLi);
+
+    const adsRanking = db.prepare(
+      `SELECT a.id AS adId, a.title, a.status, a.category, adv.shop_name AS shopName,
+              COALESCE(SUM(CASE WHEN l.type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+              COALESCE(SUM(CASE WHEN l.type = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+              COALESCE(SUM(l.gross_li), 0) AS costLi
+         FROM billing_ledger l JOIN ads a ON a.id = l.ad_id
+         JOIN advertiser_accounts adv ON adv.id = l.advertiser_id
+        WHERE l.created_at >= ? AND l.created_at <= ? GROUP BY a.id`,
+    ).all(from, to).map((row) => ({
+      adId: Number(row.adId), title: row.title, status: row.status, category: row.category,
+      shopName: row.shopName, impressions: Number(row.impressions), clicks: Number(row.clicks),
+      costLi: Number(row.costLi), conversions: 0, attributedRevenueLi: 0,
+    }));
+    const adIndex = new Map(adsRanking.map((item) => [item.adId, item]));
+    for (const row of db.prepare(
+      `SELECT ad_id AS adId, COUNT(*) AS conversions,
+              COALESCE(SUM(order_amount_li), 0) AS attributedRevenueLi
+         FROM conversion_events WHERE occurred_at >= ? AND occurred_at <= ? GROUP BY ad_id`,
+    ).all(from, to)) {
+      const item = adIndex.get(Number(row.adId));
+      if (item) {
+        item.conversions = Number(row.conversions);
+        item.attributedRevenueLi = Number(row.attributedRevenueLi);
+      }
+    }
+    for (const item of adsRanking) {
+      item.ctr = percent(item.clicks, item.impressions);
+      item.cvr = percent(item.conversions, item.clicks);
+      item.roas = item.costLi > 0 ? round2(item.attributedRevenueLi / item.costLi) : 0;
+    }
+    adsRanking.sort((a, b) => b.attributedRevenueLi - a.attributedRevenueLi || b.roas - a.roas);
+
+    /* ----- 3. 人群画像、人群包表现与相似人群扩展 ----- */
+    const profiles = interests.listProfiles('');
+    const profileByUid = new Map(profiles.map((profile) => [profile.adUid, profile]));
+    const interestMatrix = new Map();
+    for (const row of db.prepare('SELECT ad_uid, tag, score, updated_at FROM user_interests').all()) {
+      const current = Number(effectiveScore(row.score, row.updated_at, reportNow)) || 0;
+      if (current <= 0) continue;
+      if (!interestMatrix.has(row.ad_uid)) interestMatrix.set(row.ad_uid, new Map());
+      interestMatrix.get(row.ad_uid).set(row.tag, current);
+    }
+    const userPerformance = new Map();
+    const performanceOf = (adUid) => {
+      if (!userPerformance.has(adUid)) {
+        userPerformance.set(adUid, {
+          requests: 0, filledRequests: 0, impressions: 0, clicks: 0,
+          conversions: 0, costLi: 0, attributedRevenueLi: 0,
+        });
+      }
+      return userPerformance.get(adUid);
+    };
+    for (const row of db.prepare(
+      `SELECT r.ad_uid AS adUid, COUNT(DISTINCT r.id) AS requests,
+              COUNT(DISTINCT CASE WHEN r.ad_id IS NOT NULL THEN r.id END) AS filledRequests,
+              COUNT(DISTINCT CASE WHEN e.type = 'impression' AND e.billable = 1 THEN e.id END) AS impressions,
+              COUNT(DISTINCT CASE WHEN e.type = 'click' AND e.billable = 1 THEN e.id END) AS clicks
+         FROM ad_requests r LEFT JOIN ad_events e ON e.request_id = r.id
+        WHERE r.created_at >= ? AND r.created_at <= ? AND r.ad_uid IS NOT NULL
+        GROUP BY r.ad_uid`,
+    ).all(from, to)) {
+      const item = performanceOf(row.adUid);
+      item.requests = Number(row.requests);
+      item.filledRequests = Number(row.filledRequests);
+      item.impressions = Number(row.impressions);
+      item.clicks = Number(row.clicks);
+    }
+    for (const row of db.prepare(
+      `SELECT r.ad_uid AS adUid, COALESCE(SUM(l.gross_li), 0) AS costLi
+         FROM billing_ledger l JOIN ad_events e ON e.id = l.ad_event_id
+         JOIN ad_requests r ON r.id = e.request_id
+        WHERE l.created_at >= ? AND l.created_at <= ? AND r.ad_uid IS NOT NULL GROUP BY r.ad_uid`,
+    ).all(from, to)) {
+      performanceOf(row.adUid).costLi = Number(row.costLi);
+    }
+    for (const row of db.prepare(
+      `SELECT r.ad_uid AS adUid, COUNT(*) AS conversions,
+              COALESCE(SUM(c.order_amount_li), 0) AS attributedRevenueLi
+         FROM conversion_events c JOIN ad_events ce ON ce.id = c.click_event_id
+         JOIN ad_requests r ON r.id = ce.request_id
+        WHERE c.occurred_at >= ? AND c.occurred_at <= ? AND r.ad_uid IS NOT NULL GROUP BY r.ad_uid`,
+    ).all(from, to)) {
+      const item = performanceOf(row.adUid);
+      item.conversions = Number(row.conversions);
+      item.attributedRevenueLi = Number(row.attributedRevenueLi);
+    }
+    const profiledUsers = profiles.filter((profile) => profile.tagCount > 0 && profile.topTag && profile.topScore > 0);
+    const emptyProfiles = profiles.length - profiledUsers.length;
+    const byTopTag = new Map();
+    for (const profile of profiledUsers) {
+      if (!byTopTag.has(profile.topTag)) byTopTag.set(profile.topTag, []);
+      byTopTag.get(profile.topTag).push(profile);
+    }
+    const categoryOrder = ['美妆个护', '数码家电', '服饰鞋包', '食品生鲜', '家居生活', '运动户外'];
+    const rawSegments = Array.from(byTopTag.entries()).map(([tag, members]) => {
+      const perf = members.reduce((sum, member) => {
+        const item = performanceOf(member.adUid);
+        for (const key of Object.keys(sum)) sum[key] += item[key];
+        return sum;
+      }, { requests: 0, filledRequests: 0, impressions: 0, clicks: 0, conversions: 0, costLi: 0, attributedRevenueLi: 0 });
+      const averageTopScore = members.reduce((sum, member) => sum + Number(member.topScore), 0) / members.length;
+      return {
+        tag, name: tag, users: members.length,
+        sharePercent: round2((members.length / Math.max(1, profiledUsers.length)) * 100),
+        averageTopScore: round2(averageTopScore),
+        ...perf,
+        ctr: percent(perf.clicks, perf.impressions),
+        cvr: percent(perf.conversions, perf.clicks),
+        roas: perf.costLi > 0 ? round2(perf.attributedRevenueLi / perf.costLi) : 0,
+        cpaLi: perf.conversions > 0 ? Math.round(perf.costLi / perf.conversions) : 0,
+        valuePerUserLi: Math.round(perf.attributedRevenueLi / Math.max(1, members.length)),
+        members: members.map((member) => ({
+          adUid: member.adUid, nickname: member.nickname, avatarColor: member.avatarColor,
+          topScore: round2(member.topScore),
+        })),
+      };
+    });
+    const segments = rawSegments.sort((a, b) => {
+      const rank = (tag) => (categoryOrder.includes(tag) ? categoryOrder.indexOf(tag) : 99);
+      return rank(a.tag) - rank(b.tag) || b.users - a.users;
+    });
+
+    const lookalike = {
+      method: 'interest_affinity',
+      title: '兴趣相似人群扩展',
+      explanation: '以主兴趣落在该品类的高意愿用户为种子，对非种子用户按“该品类有效兴趣分 / 全部有效兴趣分”计算相似度，从高到低扩展；相似度越高，越适合作为下一轮触达候选。',
+      byCategory: segments.map((segment) => {
+        const candidates = [];
+        for (const profile of profiledUsers) {
+          if (profile.topTag === segment.tag) continue;
+          const matrix = interestMatrix.get(profile.adUid);
+          if (!matrix) continue;
+          let total = 0;
+          for (const value of matrix.values()) total += value;
+          const affinity = total > 0 ? (matrix.get(segment.tag) || 0) / total : 0;
+          if (affinity > 0.02) {
+            candidates.push({
+              adUid: profile.adUid, nickname: profile.nickname, avatarColor: profile.avatarColor,
+              topTag: profile.topTag, topScore: round2(profile.topScore),
+              similarityPercent: round2(affinity * 100),
+              reason: `主兴趣为${profile.topTag}，同时对${segment.tag}有${round2(affinity * 100)}%的有效兴趣占比`,
+            });
+          }
+        }
+        candidates.sort((a, b) => b.similarityPercent - a.similarityPercent || b.topScore - a.topScore);
+        const expandedUsers = candidates.slice(0, Math.max(3, Math.ceil(segment.users * 0.6)));
+        return {
+          category: segment.tag, seedUsers: segment.users, expandedCount: expandedUsers.length,
+          candidates: expandedUsers,
+        };
+      }),
+    };
+    const audience = {
+      totalUsers: profiles.length,
+      profiledUsers: profiledUsers.length,
+      emptyProfiles,
+      coveragePercent: percent(profiledUsers.length, profiles.length),
+      segments,
+    };
+
+    /* ----- 4. 活跃用户回访留存队列（行为活跃口径，D1 / D3 / D7） ----- */
+    const activeByDay = new Map();
+    for (const row of db.prepare(
+      `SELECT ad_uid AS adUid, substr(occurred_at, 1, 10) AS day
+         FROM behavior_events WHERE ad_uid IS NOT NULL GROUP BY ad_uid, day`,
+    ).all()) {
+      if (!activeByDay.has(row.day)) activeByDay.set(row.day, new Set());
+      activeByDay.get(row.day).add(row.adUid);
+    }
+    const todayKey = generatedAt.slice(0, 10);
+    const offsets = [1, 3, 7];
+    const cohorts = days.map((day) => {
+      const cohort = activeByDay.get(day) || new Set();
+      const item = { date: day, activeUsers: cohort.size };
+      for (const offset of offsets) {
+        const targetDate = iso(Date.parse(`${day}T00:00:00.000Z`) + offset * DAY_MS).slice(0, 10);
+        const eligible = targetDate <= todayKey;
+        const retainedSet = activeByDay.get(targetDate) || new Set();
+        let retained = 0;
+        for (const adUid of cohort) if (retainedSet.has(adUid)) retained += 1;
+        item[`eligibleD${offset}`] = eligible;
+        item[`d${offset}`] = eligible ? retained : null;
+        item[`d${offset}Rate`] = eligible && cohort.size > 0 ? round2((retained / cohort.size) * 100) : null;
+      }
+      return item;
+    });
+    const retentionAverages = {};
+    for (const offset of offsets) {
+      let eligibleUsers = 0;
+      let retainedUsers = 0;
+      let eligibleCohorts = 0;
+      for (const cohort of cohorts) {
+        if (!cohort[`eligibleD${offset}`] || cohort.activeUsers === 0) continue;
+        eligibleCohorts += 1;
+        eligibleUsers += cohort.activeUsers;
+        retainedUsers += Number(cohort[`d${offset}`] || 0);
+      }
+      retentionAverages[`d${offset}`] = {
+        retainedUsers, eligibleUsers, eligibleCohorts,
+        rate: eligibleUsers > 0 ? round2((retainedUsers / eligibleUsers) * 100) : null,
+      };
+    }
+    const retention = {
+      metric: 'behavior_active_users',
+      definition: '以近 14 天每个自然日的橙淘行为活跃用户为队列（浏览、搜索、加购或下单），分别观察第 1 / 3 / 7 个自然日是否再次活跃；未到达观察日的队列不参与均值。',
+      offsets,
+      cohorts,
+      averages: retentionAverages,
+    };
+
+    /* ----- 5. 由真实指标触发的经营建议 ----- */
+    const recommendations = [];
+    const starredSegments = segments.filter((item) => item.conversions > 0 && item.costLi > 0)
+      .slice().sort((a, b) => b.attributedRevenueLi - a.attributedRevenueLi || b.roas - a.roas);
+    const bestSegment = starredSegments[0];
+    if (bestSegment) {
+      recommendations.push({
+        id: 'scale-best-segment', tone: 'growth', priority: '高', icon: 'trend',
+        title: `加码「${bestSegment.name}」高价值人群`,
+        evidence: `${bestSegment.users} 位主兴趣用户贡献 ${yuanText(bestSegment.attributedRevenueLi)} 归因成交、${bestSegment.conversions} 笔转化，ROAS ${bestSegment.roas.toFixed(2)}x、转化率 ${bestSegment.cvr.toFixed(2)}%。`,
+        action: `为「${bestSegment.name}」主推计划保留核心预算，并叠加其相似人群扩展包做渐进放量；对新扩展用户先以 10%~15% 预算小流量测试。`,
+        metric: `ROAS ${bestSegment.roas.toFixed(2)}x`,
+      });
+    }
+    const topCategory = byCategory.filter((item) => item.conversions > 0 && item.costLi > 0)
+      .slice().sort((a, b) => b.roas - a.roas)[0];
+    if (topCategory) {
+      recommendations.push({
+        id: 'rebalance-category', tone: 'budget', priority: '高', icon: 'layers',
+        title: `预算向「${topCategory.category}」倾斜`,
+        evidence: `该品类消耗 ${yuanText(topCategory.costLi)}，带来 ${yuanText(topCategory.attributedRevenueLi)} 归因成交，ROAS ${topCategory.roas.toFixed(2)}x，为全站效率最高的品类。`,
+        action: '将低转化品类 10% 左右的尾部预算迁移至该品类，同时保留品牌型广告的基础曝光，避免过度集中。',
+        metric: `ROAS ${topCategory.roas.toFixed(2)}x`,
+      });
+    }
+    const activeAds = adsRanking.filter((item) => item.status === 'active' && item.costLi > 0);
+    const weakestAd = activeAds.slice().sort((a, b) => a.roas - b.roas || b.costLi - a.costLi)[0];
+    if (weakestAd) {
+      recommendations.push({
+        id: 'refresh-low-roas-ad', tone: 'efficiency', priority: '中', icon: 'spark',
+        title: `优化低效素材：${weakestAd.title}`,
+        evidence: `该在投计划消耗 ${yuanText(weakestAd.costLi)}，归因成交 ${yuanText(weakestAd.attributedRevenueLi)}，ROAS ${weakestAd.roas.toFixed(2)}x，点击率 ${weakestAd.ctr.toFixed(2)}%。`,
+        action: '对首图、前 3 秒卖点和行动按钮做单变量 A/B 测试；若连续一个观察周期仍低于组合均值，则下调出价或暂停低效素材。',
+        metric: `ROAS ${weakestAd.roas.toFixed(2)}x`,
+      });
+    }
+    const experiments = overviewInsights.experiments;
+    const conversionLift = experiments.lift.conversionRatePercent;
+    recommendations.push({
+      id: 'keep-experiment-learning', tone: 'experiment', priority: '中', icon: 'flask',
+      title: conversionLift !== null && conversionLift !== undefined
+        ? `保留个性化实验组，并继续积累对照样本`
+        : '继续运行对照组，暂不扩大实验结论',
+      evidence: conversionLift !== null && conversionLift !== undefined
+        ? `近 14 日实验组点击转化率较对照组 ${conversionLift >= 0 ? '高' : '低'} ${Math.abs(conversionLift).toFixed(2)}%，千人成交额变化 ${experiments.lift.revenuePerMillePercent === null ? '样本不足' : `${experiments.lift.revenuePerMillePercent >= 0 ? '+' : ''}${experiments.lift.revenuePerMillePercent.toFixed(2)}%`}。`
+        : '当前对照组或实验组的点击样本不足，Lift 暂不可计算。',
+      action: `保持 ${experiments.config.holdoutPercent}% 对照流量与固定分桶盐值，发布新素材时优先复用实验框架；当样本量充足后再决定是否调整灰度比例。`,
+      metric: conversionLift === null || conversionLift === undefined ? '观察中' : `CVR Lift ${conversionLift >= 0 ? '+' : ''}${conversionLift.toFixed(2)}%`,
+    });
+    const excludedFrequency = Number(overviewInsights.decisions.excluded.frequencyCap || 0);
+    recommendations.push({
+      id: 'manage-frequency', tone: 'retention', priority: '中', icon: 'shield',
+      title: '用频控与相似扩展平衡触达和疲劳',
+      evidence: `近 14 日累计排除 ${excludedFrequency} 次超频候选曝光；当前频控上限 ${overviewInsights.decisions.config.frequencyCap} 次 / ${overviewInsights.decisions.config.frequencyWindowHours} 小时。`,
+      action: '保持频控上限，对已多次曝光但未点击的人群暂停重复触达，预算转向同品类的相似人群与高意向种子人群。',
+      metric: `${overviewInsights.decisions.config.frequencyCap} 次 / ${overviewInsights.decisions.config.frequencyWindowHours}h`,
+    });
+
+    return {
+      ok: true,
+      generatedAt,
+      range: { range: range.range, from, to, days: days.length },
+      stats,
+      funnel,
+      daily,
+      byCategory,
+      advertisers,
+      adsRanking,
+      audience,
+      lookalike,
+      retention,
+      experiments,
+      decisions: overviewInsights.decisions,
+      recommendations,
+      experimentRange: { from: overviewInsights.from, to: overviewInsights.to, days: overviewInsights.rangeDays },
+    };
+  }
+
   /* ------------------------------ 管理员总览 ------------------------------ */
 
   function buildAdminInsights(stamp, todayStart) {
@@ -921,7 +1665,7 @@ function createDeliveryService({
     const fromIso = iso(todayStartMs - (rangeDays - 1) * DAY_MS);
     const daily = dayKeys(fromIso, stamp).map((day) => ({
       date: day, requests: 0, filledRequests: 0, impressions: 0, clicks: 0,
-      grossLi: 0, platformFeeLi: 0, mediaIncomeLi: 0,
+      grossLi: 0, platformFeeLi: 0, mediaIncomeLi: 0, conversions: 0, attributedRevenueLi: 0,
     }));
     const byDay = new Map(daily.map((point) => [point.date, point]));
 
@@ -959,6 +1703,19 @@ function createDeliveryService({
       point.platformFeeLi = Number(row.platformFeeLi);
       point.mediaIncomeLi = Number(row.mediaIncomeLi);
     }
+    const conversionRows = db
+      .prepare(
+        `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS conversions,
+                COALESCE(SUM(order_amount_li), 0) AS revenue
+           FROM conversion_events WHERE occurred_at >= ? AND occurred_at <= ? GROUP BY day`,
+      )
+      .all(fromIso, stamp);
+    for (const row of conversionRows) {
+      const point = byDay.get(row.day);
+      if (!point) continue;
+      point.conversions = Number(row.conversions);
+      point.attributedRevenueLi = Number(row.revenue);
+    }
 
     const byCategory = db
       .prepare(
@@ -976,9 +1733,117 @@ function createDeliveryService({
       .map((row) => ({
         category: row.category, ads: Number(row.ads), impressions: Number(row.impressions),
         clicks: Number(row.clicks), grossLi: Number(row.grossLi), mediaIncomeLi: Number(row.mediaIncomeLi),
+        conversions: 0, attributedRevenueLi: 0,
       }));
+    const convByCategory = new Map(
+      db.prepare(
+        `SELECT COALESCE(NULLIF(a.category, ''), '其他') AS category, COUNT(*) AS conversions,
+                COALESCE(SUM(c.order_amount_li), 0) AS revenue
+           FROM conversion_events c JOIN ads a ON a.id = c.ad_id
+          WHERE c.occurred_at >= ? AND c.occurred_at <= ? GROUP BY category`,
+      ).all(fromIso, stamp).map((row) => [row.category, row]),
+    );
+    for (const item of byCategory) {
+      const conv = convByCategory.get(item.category);
+      item.conversions = Number(conv ? conv.conversions : 0);
+      item.attributedRevenueLi = Number(conv ? conv.revenue : 0);
+    }
 
-    return { rangeDays, from: fromIso, to: stamp, daily, byCategory };
+    function experimentReport() {
+      const blank = (group) => ({
+        group, requests: 0, filledRequests: 0, fillRate: 0, impressions: 0, clicks: 0,
+        ctr: 0, conversions: 0, conversionRate: 0, attributedRevenueLi: 0, revenuePerMilleLi: 0,
+      });
+      const groups = { treatment: blank('treatment'), control: blank('control'), guest: blank('guest') };
+      const keyOf = (value) => (value === null || value === undefined || value === '' ? 'guest' : value);
+      const reqRows = db.prepare(
+        `SELECT COALESCE(experiment_group, 'guest') AS grp, COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN ad_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS filled
+           FROM ad_requests WHERE created_at >= ? AND created_at <= ? GROUP BY grp`,
+      ).all(fromIso, stamp);
+      for (const row of reqRows) {
+        const item = groups[keyOf(row.grp)];
+        if (!item) continue;
+        item.requests = Number(row.requests);
+        item.filledRequests = Number(row.filled);
+        item.fillRate = item.requests > 0 ? round2((item.filledRequests / item.requests) * 100) : 0;
+      }
+      const eventRows = db.prepare(
+        `SELECT COALESCE(r.experiment_group, 'guest') AS grp,
+                COALESCE(SUM(CASE WHEN e.type = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+                COALESCE(SUM(CASE WHEN e.type = 'click' THEN 1 ELSE 0 END), 0) AS clicks
+           FROM ad_events e JOIN ad_requests r ON r.id = e.request_id
+          WHERE e.billable = 1 AND e.created_at >= ? AND e.created_at <= ? GROUP BY grp`,
+      ).all(fromIso, stamp);
+      for (const row of eventRows) {
+        const item = groups[keyOf(row.grp)];
+        if (!item) continue;
+        item.impressions = Number(row.impressions);
+        item.clicks = Number(row.clicks);
+        item.ctr = item.impressions > 0 ? round2((item.clicks / item.impressions) * 100) : 0;
+      }
+      const convRows = db.prepare(
+        `SELECT COALESCE(r.experiment_group, 'guest') AS grp, COUNT(*) AS conversions,
+                COALESCE(SUM(c.order_amount_li), 0) AS revenue
+           FROM conversion_events c
+           JOIN ad_events ce ON ce.id = c.click_event_id
+           JOIN ad_requests r ON r.id = ce.request_id
+          WHERE c.occurred_at >= ? AND c.occurred_at <= ? GROUP BY grp`,
+      ).all(fromIso, stamp);
+      for (const row of convRows) {
+        const item = groups[keyOf(row.grp)];
+        if (!item) continue;
+        item.conversions = Number(row.conversions);
+        item.attributedRevenueLi = Number(row.revenue);
+      }
+      for (const item of Object.values(groups)) {
+        item.conversionRate = item.clicks > 0 ? round2((item.conversions / item.clicks) * 100) : 0;
+        item.revenuePerMilleLi = item.impressions > 0 ? Math.round((item.attributedRevenueLi * 1000) / item.impressions) : 0;
+      }
+      const treatment = groups.treatment;
+      const control = groups.control;
+      const lift = (a, b) => (b > 0 ? round2(((a - b) / b) * 100) : null);
+      return {
+        groups: [treatment, control, groups.guest],
+        lift: {
+          conversionRatePercent: lift(treatment.conversionRate, control.conversionRate),
+          revenuePerMillePercent: lift(treatment.revenuePerMilleLi, control.revenuePerMilleLi),
+        },
+        config: { holdoutPercent: holdoutRatio, saltVersion: experimentSalt },
+      };
+    }
+
+    function decisionReport() {
+      const reasons = {};
+      const excluded = { frequencyCap: 0, sessionSameAd: 0, sessionSameAdvertiser: 0 };
+      const rows = db.prepare(
+        `SELECT decision_reason AS reason, decision_detail_json AS detail FROM ad_requests
+          WHERE created_at >= ? AND created_at <= ?`,
+      ).all(fromIso, stamp);
+      for (const row of rows) {
+        const key = row.reason || 'filled';
+        reasons[key] = (reasons[key] || 0) + 1;
+        const detail = safeParse(row.detail, {});
+        if (detail && detail.excluded && typeof detail.excluded === 'object') {
+          excluded.frequencyCap += Number(detail.excluded.frequencyCap) || 0;
+          excluded.sessionSameAd += Number(detail.excluded.sessionSameAd) || 0;
+          excluded.sessionSameAdvertiser += Number(detail.excluded.sessionSameAdvertiser) || 0;
+        }
+      }
+      return {
+        reasons,
+        excluded,
+        config: {
+          frequencyCap: frequencyLimit,
+          frequencyWindowHours: Math.round((frequencyWindow / (60 * 60 * 1000)) * 100) / 100,
+          attributionWindowDays: Math.round((attributionWindow / DAY_MS) * 100) / 100,
+        },
+      };
+    }
+
+    const experiments = experimentReport();
+    const decisions = decisionReport();
+    return { rangeDays, from: fromIso, to: stamp, daily, byCategory, experiments, decisions };
   }
 
   function adminOverview() {
@@ -1042,6 +1907,9 @@ function createDeliveryService({
            FROM billing_ledger WHERE created_at >= ?`,
       )
       .get(todayStart);
+    const conversionTotals = db
+      .prepare('SELECT COUNT(*) AS total, COALESCE(SUM(order_amount_li), 0) AS revenue FROM conversion_events')
+      .get();
     const settlement = db
       .prepare(
         `SELECT COALESCE(SUM(CASE WHEN status = 'pending' THEN net_li ELSE 0 END), 0) AS pending,
@@ -1093,6 +1961,9 @@ function createDeliveryService({
         todayGrossLi: Number(todayMoney.gross),
         ledgerCount: Number(money.ledgerCount),
         feeBps: commissionBps,
+        conversions: Number(conversionTotals.total),
+        attributedRevenueLi: Number(conversionTotals.revenue),
+        roas: grossLi > 0 ? round2(Number(conversionTotals.revenue) / grossLi) : 0,
       },
       counts: {
         advertisers: Number(counts.advertisers), publishers: Number(counts.publishers),
@@ -1284,12 +2155,14 @@ function createDeliveryService({
   return {
     serve,
     report,
+    reportConversion,
     listAdminLedger,
     listAdvertiserLedger,
     listPublisherLedger,
     advertiserStats,
     advertiserAdStats,
     publisherStats,
+    adminAnalytics,
     adminOverview,
     listAdminSettlements,
     listPublisherSettlements,
@@ -1299,6 +2172,10 @@ function createDeliveryService({
       requestTtlMs: requestTtl,
       impressionWindowMs: impressionWindow,
       feeBps: commissionBps,
+      frequencyCap: frequencyLimit,
+      frequencyWindowMs: frequencyWindow,
+      holdoutPercent: holdoutRatio,
+      attributionWindowMs: attributionWindow,
     },
   };
 }

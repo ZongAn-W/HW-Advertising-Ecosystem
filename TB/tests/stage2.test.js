@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createApp } = require('../src/app');
 
 const WX_ROOT = path.join(__dirname, '..', '..', 'WX');
@@ -68,9 +69,9 @@ function createClient(baseUrl) {
   };
 }
 
-async function startWechat(t) {
+async function startWechat(t, options = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chengtao-wx-test-'));
-  const app = createWechatApp({ dbPath: path.join(tmpDir, 'wx.db'), publicDir: path.join(WX_ROOT, 'public'), demoSeed: false });
+  const app = createWechatApp({ dbPath: path.join(tmpDir, 'wx.db'), publicDir: path.join(WX_ROOT, 'public'), demoSeed: false, ...options });
   const baseUrl = await listen(app);
   t.after(async () => {
     await app.close();
@@ -104,6 +105,28 @@ async function wxPost(baseUrl, urlPath, body) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {}),
+  });
+  return { status: response.status, data: await response.json() };
+}
+
+async function wxSignedPost(baseUrl, { code = 'dy', action, body = {} }) {
+  const pathname = `/api/ad/members/${code}/${action}`;
+  const rawBody = JSON.stringify(body);
+  const timestamp = String(Date.now());
+  const requestId = crypto.randomBytes(8).toString('hex');
+  const secrets = { tb: 'tb-member-dev-secret-2026', dy: 'dy-member-dev-secret-2026' };
+  const canonical = [
+    'POST', pathname, timestamp, requestId,
+    crypto.createHash('sha256').update(Buffer.from(rawBody, 'utf8')).digest('hex'),
+  ].join('\n');
+  const signature = crypto.createHmac('sha256', secrets[code]).update(canonical).digest('hex');
+  const response = await fetch(baseUrl + pathname, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'X-WX-Key': code, 'X-WX-Timestamp': timestamp,
+      'X-WX-Request-Id': requestId, 'X-WX-Signature': signature,
+    },
+    body: rawBody,
   });
   return { status: response.status, data: await response.json() };
 }
@@ -634,4 +657,117 @@ test('Outbox 绑定：新商家通过真实 HTTP 自动绑定 WX 投放商，已
   const after = Number(app.db.prepare("SELECT COUNT(*) AS c FROM ad_outbox WHERE kind='bind'").get().c);
   assert.equal(after, before);
   assert.equal(wx.app.db.prepare('SELECT COUNT(*) AS c FROM advertiser_accounts WHERE tb_merchant_id = 4').get().c, 1);
+});
+
+test('阶段5成交归因：广告点击落地写入 HttpOnly Cookie，下单事务生成合并订单转化，异步签名回传 WX 并幂等入账', async (t) => {
+  const wx = await startWechat(t, { holdoutPercent: 0, frequencyCap: 0 });
+  const { baseUrl, app } = await withShop(t, wx, { outboxTickMs: 20, publicDir: SHOTS });
+  const buyer = makeClient(baseUrl);
+  await login(buyer, wx, '橙小友', '/');
+  const me = await buyer.get('/api/auth/me');
+  const adUid = me.data.user.adUid;
+  assert.match(adUid, /^u_[a-f0-9]+$/);
+
+  // 让用户的真实浏览行为到达 WX，平台据此把数码广告返回给映刻。
+  const event = {
+    eventId: `evt_${crypto.randomBytes(8).toString('hex')}`,
+    adUid, type: 'view', productId: 3, category: '数码家电', title: '奶油风圆帽机械键盘', query: '',
+    occurredAt: new Date().toISOString(),
+  };
+  const ingested = await wxSignedPost(wx.baseUrl, { code: 'tb', action: 'events', body: { events: [event] } });
+  assert.equal(ingested.status, 200, JSON.stringify(ingested.data));
+  const served = await wxSignedPost(wx.baseUrl, { code: 'dy', action: 'serve', body: { slotCode: 'dy_feed_card', adUid } });
+  assert.equal(served.status, 200, JSON.stringify(served.data));
+  assert.equal(served.data.filled, true);
+  assert.equal(served.data.decisionReason, 'targeted');
+  const requestId = served.data.requestId;
+  const adRow = wx.app.db.prepare('SELECT id, tb_merchant_id FROM ads WHERE id = ?').get(served.data.adId);
+  assert.equal(Number(adRow.tb_merchant_id), 1, '应命中阿泽数码铺的广告');
+  assert.equal((await wxSignedPost(wx.baseUrl, { code: 'dy', action: 'report', body: { requestId, type: 'impression' } })).status, 200);
+  const clicked = await wxSignedPost(wx.baseUrl, { code: 'dy', action: 'report', body: { requestId, type: 'click' } });
+  assert.equal(clicked.status, 200, JSON.stringify(clicked.data));
+  assert.equal(clicked.data.billable, true);
+  const token = clicked.data.clickToken;
+  assert.match(token, /^[A-Za-z0-9_-]{16,128}$/);
+  const clickedUrl = new URL(clicked.data.redirectUrl);
+  assert.equal(clickedUrl.pathname, '/');
+  assert.equal(clickedUrl.searchParams.get('product'), '1');
+  assert.equal(clickedUrl.searchParams.get('wx_click'), token);
+
+  // 服务端落地页把点击凭证写入 HttpOnly Cookie；非法凭证不写入。
+  const invalidVisitor = makeClient(baseUrl);
+  const badLanding = await invalidVisitor.get('/?product=1&wx_click=bad-token');
+  assert.equal(badLanding.status, 200);
+  assert.equal(badLanding.headers.get('set-cookie'), null);
+  const landing = await buyer.get(`${clickedUrl.pathname}${clickedUrl.search}`);
+  assert.equal(landing.status, 200);
+  const landingCookies = landing.headers.getSetCookie();
+  const attributionCookie = landingCookies.find((raw) => raw.startsWith('chengtao_ad_click='));
+  assert.ok(attributionCookie, '落地响应应写入归因 Cookie');
+  assert.match(attributionCookie, /HttpOnly/i);
+  assert.match(attributionCookie, /SameSite=Lax/i);
+  assert.match(attributionCookie, /Max-Age=604800/);
+  assert.match(attributionCookie, /Path=\//);
+  assert.ok(buyer.cookie.includes(`chengtao_ad_click=${token}`));
+
+  // 合并下单：商品 3×2（商家 1，¥378.00）+ 商品 8×1（商家 2，¥69.00）= ¥447.00，免运费。
+  // 广告归因只计广告所属商家 1 的 ¥378.00；整体实付 ¥447.00 单独记录。
+  assert.equal((await buyer.post('/api/cart/items', { productId: 3, quantity: 2 })).status, 201);
+  assert.equal((await buyer.post('/api/cart/items', { productId: 8, quantity: 1 })).status, 201);
+  const orderRes = await buyer.post('/api/orders', { receiverName: '橙小友', phone: '13800138000', address: '浙江省杭州市西湖区文三路 1 号' });
+  assert.equal(orderRes.status, 201, JSON.stringify(orderRes.data));
+  const order = orderRes.data.order;
+  assert.equal(order.items.length, 2);
+  assert.equal(order.subtotalCents, 44700);
+  assert.equal(order.totalCents, 44700);
+  assert.equal(order.adAttribution.tracked, true);
+  assert.ok(['pending', 'failed', 'sent'].includes(order.adAttribution.status));
+  assert.equal(JSON.stringify(order).includes(token), false, '订单接口不得泄露点击凭证明文');
+  assert.equal(Object.hasOwn(order, 'ad_click_token'), false);
+  assert.equal(app.db.prepare('SELECT ad_click_token FROM orders WHERE id = ?').get(order.id).ad_click_token, token);
+
+  const queued = app.db.prepare('SELECT * FROM ad_conversion_outbox WHERE order_id = ?').get(order.id);
+  assert.ok(queued, '订单事务应写入转化 Outbox');
+  const payload = JSON.parse(queued.payload_json);
+  assert.equal(payload.clickToken, token);
+  assert.equal(payload.orderId, order.orderNo);
+  assert.equal(payload.orderAmountLi, 378000);
+  assert.equal(payload.orderTotalLi, 447000);
+  assert.equal(payload.items.length, 2);
+  assert.deepEqual(payload.items.find((item) => item.productId === 3), {
+    productId: 3, merchantId: 1, quantity: 2, amountLi: 378000, title: order.items.find((item) => item.productId === 3).title,
+  });
+  assert.deepEqual(payload.items.find((item) => item.productId === 8), {
+    productId: 8, merchantId: 2, quantity: 1, amountLi: 69000, title: order.items.find((item) => item.productId === 8).title,
+  });
+
+  await waitFor(() => app.db.prepare("SELECT status FROM ad_conversion_outbox WHERE order_id = ?").get(order.id)?.status === 'sent', '成交转化送达 WX');
+  const wxConversion = wx.app.db.prepare('SELECT * FROM conversion_events WHERE order_id = ?').get(order.orderNo);
+  assert.ok(wxConversion, 'WX 应收到转化事件');
+  assert.equal(Number(wxConversion.ad_id), Number(served.data.adId));
+  assert.equal(Number(wxConversion.order_amount_li), 378000);
+  assert.equal(Number(wxConversion.order_total_li), 447000);
+  const attributedItems = JSON.parse(wxConversion.items_json);
+  assert.equal(attributedItems.length, 1, '仅广告所属商家的订单明细计入归因');
+  assert.equal(attributedItems[0].productId, 3);
+  assert.equal(attributedItems[0].merchantId, 1);
+  assert.equal(attributedItems[0].amountLi, 378000);
+  const sentRow = app.db.prepare('SELECT * FROM ad_conversion_outbox WHERE order_id = ?').get(order.id);
+  assert.equal(sentRow.attempts, 1);
+  assert.equal(Number(app.db.prepare('SELECT COUNT(*) AS c FROM ad_conversion_outbox').get().c), 1, '一单只生成一条转化记录');
+  const refreshed = (await buyer.get('/api/orders')).data.orders.find((item) => item.id === order.id);
+  assert.equal(refreshed.adAttribution.tracked, true);
+  assert.equal(refreshed.adAttribution.status, 'sent');
+  assert.equal(refreshed.adAttribution.attempts, 1);
+
+  // 无广告点击 Cookie 的普通成交不入归因，也不创建转化 Outbox。
+  const organic = makeClient(baseUrl);
+  await login(organic, wx, '山茶同学', '/');
+  assert.equal((await organic.post('/api/cart/items', { productId: 3, quantity: 1 })).status, 201);
+  const organicRes = await organic.post('/api/orders', { receiverName: '山茶同学', phone: '13900139000', address: '浙江省杭州市西湖区文二路 2 号' });
+  assert.equal(organicRes.status, 201, JSON.stringify(organicRes.data));
+  assert.equal(organicRes.data.order.adAttribution, null);
+  await sleep(160);
+  assert.equal(Number(app.db.prepare('SELECT COUNT(*) AS c FROM ad_conversion_outbox').get().c), 1);
+  assert.equal(Number(wx.app.db.prepare('SELECT COUNT(*) AS c FROM conversion_events').get().c), 1);
 });

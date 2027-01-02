@@ -91,14 +91,36 @@ const CAMPAIGNS = [
   { id: 16, advertiser: 'shanye', productId: 16, title: '走到更远的风景，也带着一口热茶', copy: '户外随行保温水壶，不锈钢杯身搭配便携提手，登山、骑行都能随身带。让温热的水，陪你走完全程。', ctaLabel: '去看看', tags: ['运动户外', '保温壶', '户外装备'], cpmLi: 21000, cpcLi: 380, ctr: 0.026, plannedBudgetLi: 160000, window: [-13, -9, 10], role: 'legacy', final: 'paused' },
 ];
 
-/** 六位新增社区用户，各有稳定的主兴趣方向；橙小友、山茶同学保持空档案，供演示与 E2E 从零产生行为。 */
+/**
+ * 25 位社区消费者：六大品类各有 3~5 位主兴趣用户，并保留合理的次兴趣。
+ * 白桃汽水等早期 6 位走骨干流量，其余用户补充长尾；橙小友、山茶同学保持空档案，供演示与 E2E 从零产生行为。
+ */
 const PERSONAS = [
-  { unionid: 'mock_unionid_baitao_010', name: '白桃汽水', weights: { 数码家电: 0.03, 美妆个护: 0.62, 服饰鞋包: 0.18, 食品生鲜: 0.10, 家居生活: 0.05, 运动户外: 0.02 }, traffic: 0.16 },
-  { unionid: 'mock_unionid_qingning_011', name: '青柠', weights: { 数码家电: 0.02, 美妆个护: 0.05, 服饰鞋包: 0.03, 食品生鲜: 0.64, 家居生活: 0.14, 运动户外: 0.12 }, traffic: 0.19 },
-  { unionid: 'mock_unionid_songguo_012', name: '松果', weights: { 数码家电: 0.12, 美妆个护: 0.05, 服饰鞋包: 0.06, 食品生鲜: 0.12, 家居生活: 0.62, 运动户外: 0.03 }, traffic: 0.17 },
-  { unionid: 'mock_unionid_wanfeng_013', name: '晚风', weights: { 数码家电: 0.20, 美妆个护: 0.02, 服饰鞋包: 0.12, 食品生鲜: 0.06, 家居生活: 0.04, 运动户外: 0.56 }, traffic: 0.15 },
-  { unionid: 'mock_unionid_xinghe_014', name: '星河漫步', weights: { 数码家电: 0.58, 美妆个护: 0.03, 服饰鞋包: 0.05, 食品生鲜: 0.06, 家居生活: 0.12, 运动户外: 0.16 }, traffic: 0.16 },
-  { unionid: 'mock_unionid_lizi_015', name: '栗子同学', weights: { 数码家电: 0.02, 美妆个护: 0.04, 服饰鞋包: 0.86, 食品生鲜: 0.04, 家居生活: 0.02, 运动户外: 0.02 }, traffic: 0.17 },
+  { unionid: 'mock_unionid_baitao_010', name: '白桃汽水', weights: { 数码家电: 0.03, 美妆个护: 0.72, 服饰鞋包: 0.08, 食品生鲜: 0.08, 家居生活: 0.06, 运动户外: 0.03 }, traffic: 0.07 },
+  { unionid: 'mock_unionid_qingning_011', name: '青柠', weights: { 数码家电: 0.02, 美妆个护: 0.05, 服饰鞋包: 0.03, 食品生鲜: 0.72, 家居生活: 0.10, 运动户外: 0.08 }, traffic: 0.06 },
+  { unionid: 'mock_unionid_songguo_012', name: '松果', weights: { 数码家电: 0.08, 美妆个护: 0.03, 服饰鞋包: 0.03, 食品生鲜: 0.08, 家居生活: 0.74, 运动户外: 0.04 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_wanfeng_013', name: '晚风', weights: { 数码家电: 0.12, 美妆个护: 0.02, 服饰鞋包: 0.08, 食品生鲜: 0.06, 家居生活: 0.04, 运动户外: 0.68 }, traffic: 0.05 },
+  { unionid: 'mock_unionid_xinghe_014', name: '星河漫步', weights: { 数码家电: 0.72, 美妆个护: 0.02, 服饰鞋包: 0.04, 食品生鲜: 0.05, 家居生活: 0.07, 运动户外: 0.10 }, traffic: 0.055 },
+  { unionid: 'mock_unionid_lizi_015', name: '栗子同学', weights: { 数码家电: 0.04, 美妆个护: 0.05, 服饰鞋包: 0.78, 食品生鲜: 0.04, 家居生活: 0.03, 运动户外: 0.06 }, traffic: 0.06 },
+  { unionid: 'mock_unionid_bulu_007', name: '步履', weights: { 数码家电: 0.06, 美妆个护: 0.02, 服饰鞋包: 0.05, 食品生鲜: 0.05, 家居生活: 0.06, 运动户外: 0.76 }, traffic: 0.035 },
+  { unionid: 'mock_unionid_qimu_008', name: '栖木', weights: { 数码家电: 0.04, 美妆个护: 0.06, 服饰鞋包: 0.02, 食品生鲜: 0.06, 家居生活: 0.78, 运动户外: 0.04 }, traffic: 0.025 },
+  { unionid: 'mock_unionid_shanye_009', name: '山野', weights: { 数码家电: 0.08, 美妆个护: 0.02, 服饰鞋包: 0.04, 食品生鲜: 0.06, 家居生活: 0.06, 运动户外: 0.74 }, traffic: 0.035 },
+  { unionid: 'mock_unionid_yunduo_016', name: '云朵收藏家', weights: { 数码家电: 0.02, 美妆个护: 0.76, 服饰鞋包: 0.08, 食品生鲜: 0.04, 家居生活: 0.06, 运动户外: 0.04 }, traffic: 0.045 },
+  { unionid: 'mock_unionid_youzi_017', name: '柚子茶', weights: { 数码家电: 0.03, 美妆个护: 0.08, 服饰鞋包: 0.04, 食品生鲜: 0.73, 家居生活: 0.06, 运动户外: 0.06 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_ajumao_018', name: '阿橘猫', weights: { 数码家电: 0.04, 美妆个护: 0.05, 服饰鞋包: 0.02, 食品生鲜: 0.07, 家居生活: 0.78, 运动户外: 0.04 }, traffic: 0.03 },
+  { unionid: 'mock_unionid_mumu_019', name: '木木子', weights: { 数码家电: 0.05, 美妆个护: 0.08, 服饰鞋包: 0.76, 食品生鲜: 0.03, 家居生活: 0.04, 运动户外: 0.04 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_jiyan_020', name: '极客阿远', weights: { 数码家电: 0.80, 美妆个护: 0.02, 服饰鞋包: 0.03, 食品生鲜: 0.04, 家居生活: 0.05, 运动户外: 0.06 }, traffic: 0.035 },
+  { unionid: 'mock_unionid_xiamu_021', name: '夏目', weights: { 数码家电: 0.05, 美妆个护: 0.70, 服饰鞋包: 0.08, 食品生鲜: 0.06, 家居生活: 0.08, 运动户外: 0.03 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_huajian_022', name: '花间集', weights: { 数码家电: 0.02, 美妆个护: 0.74, 服饰鞋包: 0.08, 食品生鲜: 0.04, 家居生活: 0.08, 运动户外: 0.04 }, traffic: 0.03 },
+  { unionid: 'mock_unionid_matcha_023', name: '抹茶拿铁', weights: { 数码家电: 0.03, 美妆个护: 0.05, 服饰鞋包: 0.04, 食品生鲜: 0.74, 家居生活: 0.09, 运动户外: 0.05 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_xiaoman_024', name: '小满', weights: { 数码家电: 0.04, 美妆个护: 0.06, 服饰鞋包: 0.70, 食品生鲜: 0.06, 家居生活: 0.10, 运动户外: 0.04 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_shanlan_025', name: '山岚', weights: { 数码家电: 0.06, 美妆个护: 0.04, 服饰鞋包: 0.04, 食品生鲜: 0.06, 家居生活: 0.08, 运动户外: 0.72 }, traffic: 0.03 },
+  { unionid: 'mock_unionid_shenye_026', name: '深夜食堂', weights: { 数码家电: 0.04, 美妆个护: 0.04, 服饰鞋包: 0.04, 食品生鲜: 0.78, 家居生活: 0.06, 运动户外: 0.04 }, traffic: 0.035 },
+  { unionid: 'mock_unionid_lujiao_027', name: '鹿角巷', weights: { 数码家电: 0.03, 美妆个护: 0.08, 服饰鞋包: 0.05, 食品生鲜: 0.07, 家居生活: 0.74, 运动户外: 0.03 }, traffic: 0.025 },
+  { unionid: 'mock_unionid_xiangsu_028', name: '像素猫', weights: { 数码家电: 0.76, 美妆个护: 0.02, 服饰鞋包: 0.04, 食品生鲜: 0.02, 家居生活: 0.06, 运动户外: 0.10 }, traffic: 0.035 },
+  { unionid: 'mock_unionid_beidao_029', name: '北岛来信', weights: { 数码家电: 0.06, 美妆个护: 0.05, 服饰鞋包: 0.74, 食品生鲜: 0.05, 家居生活: 0.06, 运动户外: 0.04 }, traffic: 0.04 },
+  { unionid: 'mock_unionid_paozhe_030', name: '跑者阿凯', weights: { 数码家电: 0.06, 美妆个护: 0.03, 服饰鞋包: 0.03, 食品生鲜: 0.05, 家居生活: 0.03, 运动户外: 0.80 }, traffic: 0.03 },
+  { unionid: 'mock_unionid_tiancheng_031', name: '甜橙', weights: { 数码家电: 0.03, 美妆个护: 0.08, 服饰鞋包: 0.06, 食品生鲜: 0.70, 家居生活: 0.08, 运动户外: 0.05 }, traffic: 0.035 },
 ];
 
 const CATEGORY_NAMES = ['数码家电', '服饰鞋包', '美妆个护', '食品生鲜', '家居生活', '运动户外'];
@@ -130,7 +152,12 @@ function seedMarketplaceInTransaction(db, options = {}) {
     throw new Error('seedDemoMarketplace 缺少必要参数');
   }
 
-  const { DEFAULT_AD_UID_SECRET } = require('./config');
+  const {
+    DEFAULT_AD_UID_SECRET,
+    DEFAULT_AD_HOLDOUT_PERCENT,
+    DEFAULT_AD_FREQUENCY_CAP,
+    DEFAULT_AD_FREQUENCY_WINDOW_HOURS,
+  } = require('./config');
   const { deriveAdUid } = require('../security');
   const { createInterestService } = require('./interests');
   const { createAdSupply } = require('./ads');
@@ -142,6 +169,8 @@ function seedMarketplaceInTransaction(db, options = {}) {
   const advertisers = options.advertisers;
   const tbBaseUrl = String(options.tbBaseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
   const rng = mulberry32(SEED);
+  // 独立的成交随机流：加入归因种子后不改变既有请求/点击的历史回放轨迹。
+  const conversionRng = mulberry32(SEED ^ 0x9e3779b9);
 
   const localToday = new Date(nowMs);
   localToday.setHours(0, 0, 0, 0);
@@ -154,9 +183,16 @@ function seedMarketplaceInTransaction(db, options = {}) {
   const state = { clock: at(-16, 10, 0) };
   const interests = createInterestService({ db, adUidSecret: secret, now: () => state.clock });
   const ads = createAdSupply({ db, tbBaseUrl, now: () => state.clock });
-  const delivery = createDeliveryService({ db, interests, ads, now: () => state.clock });
+  const delivery = createDeliveryService({
+    db, interests, ads, now: () => state.clock,
+    holdoutPercent: DEFAULT_AD_HOLDOUT_PERCENT,
+    frequencyCap: DEFAULT_AD_FREQUENCY_CAP,
+    frequencyWindowMs: DEFAULT_AD_FREQUENCY_WINDOW_HOURS * HOUR_MS,
+  });
   const mediaMember = db.prepare("SELECT id, code, type, status FROM members WHERE code = 'dy'").get();
   if (!mediaMember) throw new Error('演示种子缺少映刻媒体会员');
+  const tbMember = db.prepare("SELECT id, code, type, status FROM members WHERE code = 'tb'").get();
+  if (!tbMember) throw new Error('演示种子缺少橙淘电商会员');
 
   /* ---------- 1. 写入计划（active 供历史回放） ---------- */
   const inserted = new Map();
@@ -299,6 +335,7 @@ function seedMarketplaceInTransaction(db, options = {}) {
   let requestCount = 0;
   let eventCount = 0;
   let billableCount = 0;
+  let conversionCount = 0;
 
   for (let day = -13; day <= 0; day += 1) {
     const dayStart = at(day, 0, 0);
@@ -331,7 +368,7 @@ function seedMarketplaceInTransaction(db, options = {}) {
       const persona = isGuest ? null : weightedPick(personaState, (p) => p.traffic, rng);
       const adUid = persona ? persona.adUid : null;
       const slotCode = weightedPick(slotCodes, (code) => slotWeights[slotCodes.indexOf(code)], rng);
-      const served = delivery.serve(mediaMember, { slotCode, adUid });
+      const served = delivery.serve(mediaMember, { slotCode, adUid }, { simulation: true });
       requestCount += 1;
       if (!served.filled) continue;
 
@@ -355,7 +392,39 @@ function seedMarketplaceInTransaction(db, options = {}) {
       if (state.clock <= ts) state.clock = ts + 800;
       const click = delivery.report(mediaMember, { requestId: served.requestId, type: 'click', adUid });
       eventCount += 1;
-      if (click.billable) billableCount += 1;
+      if (click.billable) {
+        billableCount += 1;
+        // 演示成交由真实点击凭证触发；对照桶不个性化，成交概率更低，体现定向的增量价值。
+        const targetCvr = served.decisionReason === 'control_holdout' ? 0.048 : served.isFallback ? 0.062 : 0.108;
+        if (conversionRng() < targetCvr * timeFactor) {
+          const clickMs = state.clock;
+          const delay = 6 * MINUTE_MS + Math.floor(conversionRng() * 6 * HOUR_MS);
+          state.clock = Math.min(clickMs + delay, nowMs - 1000);
+          if (state.clock > clickMs) {
+            const product = PRODUCTS[adRow.spec.productId];
+            const merchantId = merchants[adRow.spec.advertiser];
+            const quantity = 1 + Math.floor(conversionRng() * conversionRng() * 3);
+            const amountLi = product.priceCents * quantity * 10;
+            const discountLi = conversionRng() < 0.35 ? Math.round((amountLi * 0.07) / 1000) * 1000 : 0;
+            const result = delivery.reportConversion(tbMember, {
+              clickToken: click.clickToken,
+              orderId: `DEMO-TB-${String(conversionCount + 1).padStart(5, '0')}`,
+              orderAmountLi: amountLi,
+              orderTotalLi: amountLi - discountLi,
+              occurredAt: iso(state.clock),
+              items: [{
+                productId: product.id,
+                merchantId,
+                title: product.title,
+                quantity,
+                amountLi,
+              }],
+            });
+            if (!result || !result.ok) throw new Error('演示成交归因写入失败');
+            conversionCount += 1;
+          }
+        }
+      }
     }
   }
   state.clock = nowMs;
@@ -426,6 +495,7 @@ function seedMarketplaceInTransaction(db, options = {}) {
     requests: requestCount,
     events: eventCount,
     billableEvents: billableCount,
+    conversions: conversionCount,
     settlements: 2,
   };
 }

@@ -48,6 +48,8 @@ const STATIC_FILES = {
   '/assets/wechat.js': { file: 'wechat.js', type: 'text/javascript; charset=utf-8' },
   '/assets/ad.css': { file: 'ad/ad.css', type: 'text/css; charset=utf-8' },
   '/assets/ad.js': { file: 'ad/ad.js', type: 'text/javascript; charset=utf-8' },
+  '/assets/growth.css': { file: 'ad/growth.css', type: 'text/css; charset=utf-8' },
+  '/assets/growth.js': { file: 'ad/growth.js', type: 'text/javascript; charset=utf-8' },
   '/favicon.svg': { file: 'favicon.svg', type: 'image/svg+xml; charset=utf-8' },
 };
 
@@ -56,6 +58,18 @@ function createApp(options = {}) {
   const publicDir = path.resolve(options.publicDir || path.join(__dirname, '..', 'public'));
   const members = normalizeMembers(options.members || undefined);
   const tbBaseUrl = String(options.tbBaseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  const publicBaseUrl = String(options.publicBaseUrl || '').trim().replace(/\/+$/, '');
+  if (publicBaseUrl) {
+    let parsedPublicBase;
+    try {
+      parsedPublicBase = new URL(publicBaseUrl);
+    } catch {
+      throw new Error('PUBLIC_BASE_URL 不是有效的 URL');
+    }
+    if (parsedPublicBase.protocol !== 'http:' && parsedPublicBase.protocol !== 'https:') {
+      throw new Error('PUBLIC_BASE_URL 仅支持 http 或 https 协议');
+    }
+  }
   const uploadsDir = path.resolve(options.uploadsDir || path.join(__dirname, '..', 'uploads', 'ads'));
   const db = createDatabase(dbPath, {
     seed: options.seed !== false,
@@ -76,11 +90,17 @@ function createApp(options = {}) {
     adUidSecret,
     now: options.now,
     tbBaseUrl,
+    publicBaseUrl,
     uploadsDir,
     fetchImpl: options.fetchImpl,
     requestTtlMs: options.requestTtlMs,
     impressionWindowMs: options.impressionWindowMs,
     feeBps: options.feeBps,
+    frequencyCap: options.frequencyCap,
+    frequencyWindowMs: options.frequencyWindowMs,
+    holdoutPercent: options.holdoutPercent,
+    attributionWindowMs: options.attributionWindowMs,
+    holdoutSalt: options.holdoutSalt,
   });
   const authorizeTtlMs = positiveNumber(options.authorizeTtlMs, DEFAULT_AUTHORIZE_TTL_MS);
   const codeTtlMs = positiveNumber(options.codeTtlMs, DEFAULT_CODE_TTL_MS);
@@ -688,9 +708,12 @@ function createApp(options = {}) {
     } catch {
       tbImageOrigin = '';
     }
+    // 公网经 Cloudflare 代理时，代理会注入同账号的 Web Analytics beacon；仅在公网模式放行该脚本。
+    const cfBeaconScript = publicBaseUrl ? ' https://static.cloudflareinsights.com' : '';
+    const cfBeaconConnect = publicBaseUrl ? ' https://cloudflareinsights.com' : '';
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; img-src 'self' data:${tbImageOrigin ? ` ${tbImageOrigin}` : ''}; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
+      `default-src 'self'; img-src 'self' data:${tbImageOrigin ? ` ${tbImageOrigin}` : ''}; style-src 'self'; script-src 'self'${cfBeaconScript}; connect-src 'self'${cfBeaconConnect}; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
     );
 
     let pathname = '/';

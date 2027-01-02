@@ -4,17 +4,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createDatabase, runInTransaction } = require('../src/db');
+const { PERSONAS } = require('../src/ad/demo-seed');
+const TARGET_TAG = Object.fromEntries(PERSONAS.map((persona) => [
+  persona.name,
+  Object.entries(persona.weights).sort((a, b) => b[1] - a[1])[0][0],
+]));
 
-const TARGET_TAG = {
-  白桃汽水: '美妆个护',
-  青柠: '食品生鲜',
-  松果: '家居生活',
-  晚风: '运动户外',
-  星河漫步: '数码家电',
-  栗子同学: '服饰鞋包',
-};
-
-test('真实演示种子：近两周投放、点击、预算与账本相互自洽，六位新增用户各有主兴趣', () => {
+test('真实演示种子：近两周投放、点击、预算与账本相互自洽，25 位社区用户各有主兴趣', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-rich-demo-'));
   let db;
   try {
@@ -25,7 +21,7 @@ test('真实演示种子：近两周投放、点击、预算与账本相互自�
     });
 
     const one = (sql, ...params) => db.prepare(sql).get(...params);
-    assert.equal(one('SELECT COUNT(*) AS c FROM wx_users').c, 15);
+    assert.equal(one('SELECT COUNT(*) AS c FROM wx_users').c, 31);
     assert.equal(one('SELECT COUNT(*) AS c FROM advertiser_accounts').c, 6);
 
     // 两位 E2E 用户保持空档案，避免演示前的数据影响精准匹配验收。
@@ -35,18 +31,19 @@ test('真实演示种子：近两周投放、点击、预算与账本相互自�
       assert.equal(one('SELECT COUNT(*) AS c FROM behavior_events WHERE ad_uid = ?', user.openid).c, 0);
     }
 
-    // 六位新增社区用户都有持续行为，且实际有效分的第一名与预期主方向一致。
-    const personaIds = [10, 11, 12, 13, 14, 15];
-    for (const id of personaIds) {
-      const user = one('SELECT nickname, unionid FROM wx_users WHERE id = ?', id);
-      const sample = one('SELECT ad_uid FROM behavior_events WHERE wx_user_id = ? LIMIT 1', id);
+    // 25 位社区用户都有持续行为，且实际有效分的第一名与设定主方向一致。
+    for (const persona of PERSONAS) {
+      const user = one('SELECT id, nickname, unionid FROM wx_users WHERE nickname = ?', persona.name);
+      assert.ok(user, `缺少种子用户 ${persona.name}`);
+      const sample = one('SELECT ad_uid FROM behavior_events WHERE wx_user_id = ? LIMIT 1', user.id);
       assert.ok(sample, `${user.nickname} 应有行为事件`);
-      const events = one('SELECT COUNT(*) AS c, COUNT(DISTINCT substr(occurred_at, 1, 10)) AS days FROM behavior_events WHERE wx_user_id = ?', id);
-      assert.ok(events.c >= 15 && events.days >= 8, `${user.nickname} 的行为应跨多天`);
+      const events = one('SELECT COUNT(*) AS c, COUNT(DISTINCT substr(occurred_at, 1, 10)) AS days FROM behavior_events WHERE wx_user_id = ?', user.id);
+      assert.ok(events.c >= 12 && events.days >= 6, `${user.nickname} 的行为应跨多天`);
       const ranked = db.prepare('SELECT tag, score FROM user_interests WHERE ad_uid = ? ORDER BY score DESC').all(sample.ad_uid);
       assert.equal(ranked[0].tag, TARGET_TAG[user.nickname]);
     }
-    assert.equal(one('SELECT COUNT(DISTINCT wx_user_id) AS c FROM behavior_events').c, 6);
+    assert.equal(one('SELECT COUNT(DISTINCT wx_user_id) AS c FROM behavior_events').c, PERSONAS.length);
+    assert.equal(one('SELECT COUNT(DISTINCT ad_uid) AS c FROM user_interests').c, PERSONAS.length);
 
     // 广告结构完整：主推、历史结束/暂停/耗尽、待审、驳回都有真实对应的生命周期。
     const byStatus = Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS c FROM ads GROUP BY status').all().map((r) => [r.status, r.c]));
