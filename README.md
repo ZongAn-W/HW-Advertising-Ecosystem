@@ -153,6 +153,17 @@ TB 的 16 件商品图与 DY 的 8 条短视频已替换为真实摄影 / 实拍
 
 DY 后端 `/api/ads/serve|impression|click` 均只调用本机 WX 的 HMAC 会员接口；`AD_MEMBER_SECRET` 只在 DY 服务端环境变量/默认配置，不进入浏览器源码或响应。下发给前端前只保留白名单渲染字段，不返回兴趣分、匹配快照或内部 ID。广告前端等到登录态初始化完成才发首次请求，短时间内同广告位同用户的在途请求合并；用 IntersectionObserver 仅在可见时懒上报一次曝光；未登录/无填充/上游超时统一静默降级，不挡视频或登录。点击代理只接受 WX 返回的 http(s) 目标，失败回跳站内安全地址，不接受任意外链。当前 DY 前端未发送请求级 `sessionId`，因此浏览器实际启用的是用户级 2 次/24h 频控和用户级固定分桶；服务端已支持并测试会话级频控，供后续客户端传入会话标识时启用。
 
+### FeelCurve 动效增强（体验层）
+
+| 站点与位置 | FeelCurve 效果 | 交互说明 |
+| --- | --- | --- |
+| DY 视频页点赞按钮 | [点赞粒子爆发 like-burst](https://feelcurve.com/effects/like-burst) | 从未点赞切到已点赞时，爱心按 `0.82 → 1.35 → 1` 回弹，16 颗长短轨迹粒子向外散开；取消点赞立即清理，双击画面仍保留原来的大爱心效果 |
+| TB 购物车 | [数字滚动 animated-number](https://feelcurve.com/effects/animated-number) | 数量、选中状态或商品变化后，商品小计、单行小计与合计在 420ms 内从旧金额滚动到新金额；结算仍使用接口返回的真实整数厘金额 |
+| TB 确认订单弹窗 | [提交按钮三段变形 submit-button](https://feelcurve.com/effects/submit-button) | 提交时文字收起并出现虚线加载环；真实请求成功后变为绿色对勾并停留片刻，失败显示红色叉号并允许重试，提交期间不会重复下单 |
+| WX 管理员控制台 | [数字滚动 animated-number](https://feelcurve.com/effects/animated-number) / [列表错落入场 stagger-list](https://feelcurve.com/effects/stagger-list) | 经营增长分析的 6 项 KPI 在首次载入或切换周期时平滑滚动；待审核队列与增长建议卡片按 30ms 间隔逐项上浮入场，第 8 项后延迟封顶 |
+
+以上动效全部使用项目内原生 CSS / JavaScript / requestAnimationFrame 实现，没有新增前端依赖，业务状态、金额与请求时机仍由原有接口和事务决定。全部支持 `prefers-reduced-motion`：开启“减少动态效果”时不播放粒子、滚动、入场或按钮变形，直接显示最终状态。
+
 ## 六、自动化测试与验收
 
 以下为最近一次全量回归结果（直接调用 Node 运行，测试使用独立临时数据库，不污染当前演示数据）：

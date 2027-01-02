@@ -3100,6 +3100,146 @@ a {
   margin-top: 2px;
 }
 
+/* FeelCurve · submit-button：下单按钮先收起文字，再显示加载环与成功/失败标记。 */
+.checkout-submit {
+  position: relative;
+  height: 54px;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  isolation: isolate;
+  transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.checkout-submit__label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+  transition: opacity 300ms ease, transform 300ms ease;
+}
+
+.checkout-submit.is-loading .checkout-submit__label,
+.checkout-submit.is-success .checkout-submit__label,
+.checkout-submit.is-error .checkout-submit__label {
+  opacity: 0;
+  transform: scale(0.82);
+}
+
+.checkout-submit__loader {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.6);
+}
+
+.checkout-submit__loader svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+}
+
+.checkout-submit__loader circle {
+  stroke-dasharray: 3.2 7;
+  stroke-width: 2;
+}
+
+.checkout-submit.is-loading .checkout-submit__loader {
+  opacity: 1;
+  animation: checkoutLoaderBreathe 900ms ease-in-out infinite;
+}
+
+.checkout-submit.is-loading .checkout-submit__loader svg {
+  animation: checkoutLoaderSpin 900ms linear infinite;
+}
+
+.checkout-submit__mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.checkout-submit__mark path {
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.checkout-submit.is-success .checkout-submit__mark--success,
+.checkout-submit.is-error .checkout-submit__mark--error {
+  opacity: 1;
+}
+
+.checkout-submit.is-success .checkout-submit__mark--success path,
+.checkout-submit.is-error .checkout-submit__mark--error path {
+  animation: checkoutMarkDraw 280ms ease-out forwards;
+}
+
+.checkout-submit.is-success {
+  background: linear-gradient(135deg, #2f9b6c, #27875c);
+  box-shadow: 0 10px 24px rgba(39, 135, 92, 0.28);
+  animation: checkoutSuccessBounce 460ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.checkout-submit.is-error {
+  background: linear-gradient(135deg, #e0645b, #cf4c43);
+  box-shadow: 0 10px 24px rgba(207, 76, 67, 0.24);
+  animation: checkoutErrorShake 300ms ease;
+}
+
+.checkout-submit__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@keyframes checkoutLoaderSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes checkoutLoaderBreathe {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.055); opacity: 0.62; }
+}
+
+@keyframes checkoutMarkDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes checkoutSuccessBounce {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
+@keyframes checkoutErrorShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+
 /* --------------------------------------------------------------------------
    Orders
    -------------------------------------------------------------------------- */
@@ -4379,6 +4519,14 @@ a {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .checkout-submit__mark path {
+    animation: none !important;
+    stroke-dashoffset: 0;
+  }
+  .checkout-submit__loader,
+  .checkout-submit__loader svg {
+    animation: none !important;
   }
 }
 

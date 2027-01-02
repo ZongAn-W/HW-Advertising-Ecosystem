@@ -65,6 +65,19 @@ async function copyText(text) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+// FeelCurve · 点赞粒子爆发（like-burst）：16 颗粒子，长短轨迹交错。
+const LIKE_PARTICLES = Array.from({ length: 16 }, (_, index) => {
+  const angle = (Math.PI * 2 * index) / 16 - Math.PI / 2;
+  const distance = index % 2 === 0 ? 92 : 92 * 0.76;
+  const colors = ['#ff4d6d', '#ffd166', '#7df9ff', '#ffffff', '#ff8a5b', '#ff5fa2'];
+  return {
+    dx: Math.cos(angle) * distance,
+    dy: Math.sin(angle) * distance,
+    color: colors[index % colors.length],
+    size: index % 2 === 0 ? 5.5 : 4,
+  };
+});
+
 export default function FeedPage() {
   const { user, openAuth, notify } = useApp();
   const location = useLocation();
@@ -88,6 +101,8 @@ export default function FeedPage() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [heartBursts, setHeartBursts] = useState([]);
   const [likeBump, setLikeBump] = useState(false);
+  const [likeBurstId, setLikeBurstId] = useState(0);
+  const [likeBurstActive, setLikeBurstActive] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
 
   const videoRef = useRef(null);
@@ -109,6 +124,16 @@ export default function FeedPage() {
 
   soundOnRef.current = soundOn;
   activeIdRef.current = activeId;
+
+  useEffect(() => {
+    if (!likeBurstActive) return undefined;
+    const timer = window.setTimeout(() => setLikeBurstActive(false), 660);
+    return () => window.clearTimeout(timer);
+  }, [likeBurstActive, likeBurstId]);
+
+  useEffect(() => {
+    setLikeBurstActive(false);
+  }, [activeId]);
 
   const activeIndex = items.findIndex((item) => item.id === activeId);
   const active = activeIndex >= 0 ? items[activeIndex] : null;
@@ -468,13 +493,18 @@ export default function FeedPage() {
     }
     if (likeBusyRef.current) return;
     likeBusyRef.current = true;
-    if (!video.isLiked) spawnHearts(event);
+    // 单击点赞只播放按钮周围的粒子；双击画面才触发铺满屏幕的大爱心。
+    if (!video.isLiked && forceLike) spawnHearts(event);
     try {
       const data = await api.videos.like(video.id);
       patchItem(video.id, { isLiked: Boolean(data.liked), likeCount: data.likeCount });
       if (data.liked) {
         setLikeBump(true);
+        setLikeBurstId((previous) => previous + 1);
+        setLikeBurstActive(true);
         window.setTimeout(() => setLikeBump(false), 360);
+      } else {
+        setLikeBurstActive(false);
       }
     } catch (requestError) {
       if (requestError.status === 401) openAuth('login');
@@ -874,6 +904,23 @@ export default function FeedPage() {
                   >
                     <span className="rail-icon">
                       <Heart size={25} fill={active.isLiked ? 'currentColor' : 'none'} />
+                      {likeBurstActive && (
+                        <span key={likeBurstId} className="like-particles" aria-hidden="true">
+                          {LIKE_PARTICLES.map((particle, index) => (
+                            <span
+                              key={index}
+                              className="like-particle"
+                              style={{
+                                '--like-dx': `${particle.dx}px`,
+                                '--like-dy': `${particle.dy}px`,
+                                '--like-color': particle.color,
+                                width: `${particle.size}px`,
+                                height: `${particle.size}px`,
+                              }}
+                            />
+                          ))}
+                        </span>
+                      )}
                     </span>
                     <span className="rail-count">{formatCount(active.likeCount)}</span>
                   </button>

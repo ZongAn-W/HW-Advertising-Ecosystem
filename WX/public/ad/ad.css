@@ -4695,6 +4695,33 @@ a.ad-pager-btn:hover {
   color: #9aa3b8;
 }
 
+/* FeelCurve · 列表错落入场（stagger-list）：首次出现逐行上浮，第 8 项后延迟封顶。 */
+@keyframes adStaggerIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ad-stagger-list > * {
+  animation: adStaggerIn 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: 240ms;
+}
+
+.ad-stagger-list > *:nth-child(1) { animation-delay: 0ms; }
+.ad-stagger-list > *:nth-child(2) { animation-delay: 30ms; }
+.ad-stagger-list > *:nth-child(3) { animation-delay: 60ms; }
+.ad-stagger-list > *:nth-child(4) { animation-delay: 90ms; }
+.ad-stagger-list > *:nth-child(5) { animation-delay: 120ms; }
+.ad-stagger-list > *:nth-child(6) { animation-delay: 150ms; }
+.ad-stagger-list > *:nth-child(7) { animation-delay: 180ms; }
+.ad-stagger-list > *:nth-child(8) { animation-delay: 210ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ad-stagger-list > * {
+    animation: none !important;
+    animation-delay: 0ms !important;
+  }
+}
+
 .ad-empty-state--compact {
   min-height: 170px;
   padding: 24px 16px;

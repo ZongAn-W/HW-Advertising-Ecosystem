@@ -1917,6 +1917,7 @@ textarea:focus-visible {
   transition: transform 0.18s ease;
 }
 .rail-icon {
+  position: relative;
   width: 43px;
   height: 43px;
   border-radius: 50%;
@@ -1960,13 +1961,45 @@ textarea:focus-visible {
   background: rgba(255, 200, 61, 0.17);
   border-color: rgba(255, 200, 61, 0.36);
 }
-.rail-btn.bump .rail-icon {
-  animation: likeBump 0.36s cubic-bezier(0.2, 0.8, 0.3, 1.45);
+.rail-like .rail-icon > svg {
+  transform-box: fill-box;
+  transform-origin: center;
 }
-@keyframes likeBump {
+.rail-like.bump .rail-icon > svg {
+  animation: likeHeartBounce 640ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.like-particles {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.like-particle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  background: var(--like-color, #fff);
+  box-shadow: 0 0 7px var(--like-color, #fff);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  animation: likeParticleFly 640ms cubic-bezier(0.16, 0.8, 0.3, 1) forwards;
+}
+@keyframes likeHeartBounce {
   0% { transform: scale(1); }
-  40% { transform: scale(1.28); }
+  12% { transform: scale(0.82); }
+  36% { transform: scale(1.35); }
+  70% { transform: scale(0.96); }
   100% { transform: scale(1); }
+}
+@keyframes likeParticleFly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+  12% { opacity: 1; }
+  68% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--like-dx, 0px)), calc(-50% + var(--like-dy, 0px))) scale(0.2); }
 }
 
 .progress-track {
@@ -4641,5 +4674,8 @@ textarea:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .like-particles {
+    display: none;
   }
 }

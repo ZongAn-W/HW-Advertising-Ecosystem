@@ -88,6 +88,9 @@
   let requestSerial = 0;
   let tooltipEl = null;
   const view = { range: '14d', trend: 'revenue', segment: '', category: '', adSort: 'roas' };
+  const kpiPreviousValues = new Map();
+  let kpiAnimationFrame = 0;
+  const KPI_ANIMATION_MS = 420;
 
   function esc(value) {
     return deps && typeof deps.esc === 'function' ? deps.esc(value) : String(value == null ? '' : value);
@@ -127,6 +130,92 @@
   function fixed(value, digits = 2) {
     const n = Number(value);
     return Number.isFinite(n) ? n.toFixed(digits) : '—';
+  }
+
+  // FeelCurve · 数字滚动（animated-number）：KPI 变化时从旧值平滑数到新值。
+  function cubicBezierProgress(x1, y1, x2, y2, x) {
+    const curve = (t, p1, p2) =>
+      3 * (1 - t) * (1 - t) * t * p1 + 3 * (1 - t) * t * t * p2 + t * t * t;
+    const targetX = Math.max(0, Math.min(1, x));
+    let t = targetX;
+    for (let i = 0; i < 6; i += 1) {
+      const distance = curve(t, x1, x2) - targetX;
+      if (Math.abs(distance) < 1e-6) break;
+      const slope =
+        3 * (1 - t) * (1 - t) * x1 +
+        6 * (1 - t) * t * (x2 - x1) +
+        3 * t * t * (1 - x2);
+      if (Math.abs(slope) < 1e-6) break;
+      t = Math.max(0, Math.min(1, t - distance / slope));
+    }
+    return curve(t, y1, y2);
+  }
+
+  function formatKpiValue(format, value) {
+    if (format === 'money') return money(value);
+    if (format === 'roas') return ratio(value);
+    if (format === 'intUnit') return `${int(Math.round(value))} 单`;
+    return int(Math.round(value));
+  }
+
+  function animateKpiNumbers() {
+    if (kpiAnimationFrame) {
+      window.cancelAnimationFrame(kpiAnimationFrame);
+      kpiAnimationFrame = 0;
+    }
+    const nodes = Array.from(document.querySelectorAll('.ga-kpi-value[data-kpi-key]'));
+    if (!nodes.length) return;
+    const items = nodes.map((node) => {
+      const key = node.dataset.kpiKey;
+      return {
+        node,
+        key,
+        format: node.dataset.kpiFormat || 'int',
+        from: kpiPreviousValues.has(key) ? num(kpiPreviousValues.get(key)) : 0,
+        to: num(node.dataset.kpiTarget),
+        done: false,
+      };
+    });
+    for (const item of items) kpiPreviousValues.set(item.key, item.to);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const item of items) {
+      if (item.from === item.to) {
+        item.node.textContent = formatKpiValue(item.format, item.to);
+        item.done = true;
+      } else {
+        item.node.textContent = formatKpiValue(item.format, item.from);
+      }
+    }
+    let start = null;
+    const frame = (now) => {
+      if (start === null) start = now;
+      const progress = Math.min(1, (now - start) / KPI_ANIMATION_MS);
+      const eased = cubicBezierProgress(0.2, 0.8, 0.2, 1, progress);
+      let active = false;
+      for (const item of items) {
+        if (item.done) continue;
+        if (!item.node.isConnected) {
+          item.done = true;
+          continue;
+        }
+        const value =
+          progress >= 1
+            ? item.to
+            : item.from + (item.to - item.from) * eased;
+        item.node.textContent = formatKpiValue(item.format, value);
+        if (progress >= 1) {
+          item.done = true;
+        } else {
+          active = true;
+        }
+      }
+      if (active) {
+        kpiAnimationFrame = window.requestAnimationFrame(frame);
+      } else {
+        kpiAnimationFrame = 0;
+      }
+    };
+    kpiAnimationFrame = window.requestAnimationFrame(frame);
   }
 
   function firstChar(value) {
@@ -290,7 +379,7 @@
           <span class="ga-kpi-icon">${ic(config.icon)}</span>
           <span class="ga-kpi-label">${esc(config.label)}</span>
         </div>
-        <strong class="ga-kpi-value">${esc(config.value)}</strong>
+        <strong class="ga-kpi-value" data-kpi-key="${esc(config.key)}" data-kpi-format="${esc(config.format)}" data-kpi-target="${Number(config.raw) || 0}">${esc(config.value)}</strong>
         <p class="ga-kpi-sub">${esc(config.sub)}</p>
       </article>`;
   }
@@ -298,32 +387,32 @@
   function kpiGridHtml(stats) {
     const cards = [
       {
-        icon: 'wallet', tone: 'indigo', label: '广告消耗', value: money(stats.costLi),
+        icon: 'wallet', tone: 'indigo', label: '广告消耗', key: 'cost', format: 'money', raw: stats.costLi, value: money(stats.costLi),
         sub: `平台服务费 ${money(stats.platformFeeLi)} · 媒体分成 ${money(stats.mediaIncomeLi)}`,
         help: '广告消耗：周期内有效曝光与有效点击产生的广告主扣费总额，包含平台服务费与媒体收入。',
       },
       {
-        icon: 'bank', tone: 'green', label: '归因成交额', value: money(stats.attributedRevenueLi),
+        icon: 'bank', tone: 'green', label: '归因成交额', key: 'revenue', format: 'money', raw: stats.attributedRevenueLi, value: money(stats.attributedRevenueLi),
         sub: `实付口径 ${money(stats.attributedOrderPaidLi)} · 归因订单 ${int(stats.conversions)} 单`,
         help: '归因成交额：有效广告点击归因窗口内订单金额；实付额为对应订单的已支付金额口径。',
       },
       {
-        icon: 'spark', tone: 'violet', label: '归因 ROAS', value: ratio(stats.roas),
+        icon: 'spark', tone: 'violet', label: '归因 ROAS', key: 'roas', format: 'roas', raw: stats.roas, value: ratio(stats.roas),
         sub: `ROI ${fixed(stats.roiPercent, 1)}% · 未扣商品成本与履约费用`,
         help: 'ROAS = 归因成交额 ÷ 广告消耗。ROI =（归因成交额 − 消耗）÷ 消耗。两者不等同于净利润。',
       },
       {
-        icon: 'cart', tone: 'rose', label: '归因转化订单', value: `${int(stats.conversions)} 单`,
+        icon: 'cart', tone: 'rose', label: '归因转化订单', key: 'conversions', format: 'intUnit', raw: stats.conversions, value: `${int(stats.conversions)} 单`,
         sub: `转化率 ${percent(stats.cvr)} · 客单价 ${money(stats.aovLi)}`,
         help: '归因转化订单：归因窗口内由有效点击带来的成交订单数；客单价 = 归因成交额 ÷ 归因订单数。',
       },
       {
-        icon: 'eye', tone: 'sky', label: '有效曝光', value: int(stats.impressions),
+        icon: 'eye', tone: 'sky', label: '有效曝光', key: 'impressions', format: 'int', raw: stats.impressions, value: int(stats.impressions),
         sub: `有效点击 ${int(stats.clicks)} 次 · CTR ${percent(stats.ctr)} · RPM ${money(stats.rpmLi)}`,
         help: '有效曝光/点击均经过广告状态、去重、时效及预算校验后计费。RPM 表示每千次有效曝光的归因成交额。',
       },
       {
-        icon: 'pointer', tone: 'amber', label: '获客成本 CPA', value: money(stats.cpaLi),
+        icon: 'pointer', tone: 'amber', label: '获客成本 CPA', key: 'cpa', format: 'money', raw: stats.cpaLi, value: money(stats.cpaLi),
         sub: `平均 CPM ${money(stats.averageCpmLi)} · CPC ${money(stats.averageCpcLi)} · 触达 ${int(stats.reachedUsers)} 人`,
         help: 'CPA = 广告消耗 ÷ 归因转化订单数；平均 CPM = 消耗 ÷ 有效曝光 × 1000；平均 CPC = 消耗 ÷ 有效点击。',
       },
@@ -785,7 +874,7 @@
         </article>`;
     }).join('');
     return `<div class="ga-section-head"><div><p class="ad-eyebrow">NEXT BEST ACTIONS</p><h2>下一步增长行动</h2><p>依据当前周期的真实表现生成策略建议，按优先级排列；请结合商品毛利、库存与业务目标判断。</p></div><span class="ga-pill ga-pill--soft">仅作运营参考 · 不自动执行</span></div>
-      <div class="ga-rec-grid">${cards || emptyHtml('spark', '暂无本期运营建议')}</div>`;
+      <div class="ga-rec-grid ad-stagger-list">${cards || emptyHtml('spark', '暂无本期运营建议')}</div>`;
   }
 
   function glossaryHtml(data) {
@@ -954,7 +1043,9 @@
     payload = res.data;
     view.range = payload.range && RANGE_META[payload.range.range] ? payload.range.range : requested;
     resolveSelections(payload);
-    return pageHtml(payload);
+    const html = pageHtml(payload);
+    window.requestAnimationFrame(animateKpiNumbers);
+    return html;
   }
 
   window.WXGrowth = { render };
