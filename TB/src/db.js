@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS orders (
   order_no TEXT NOT NULL UNIQUE,
   user_id INTEGER NOT NULL REFERENCES users(id),
   buyer_ad_uid TEXT,
+  ad_click_token TEXT,
   subtotal_cents INTEGER NOT NULL,
   shipping_cents INTEGER NOT NULL,
   total_cents INTEGER NOT NULL,
@@ -152,6 +153,29 @@ CREATE TABLE IF NOT EXISTS ad_outbox (
   updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ad_conversion_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  order_no TEXT NOT NULL,
+  click_token TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'failed', 'sent', 'dead')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at INTEGER,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- 广告点击凭证落地时记录一次可核验的归属上下文（凭证本身仍由 WX 签发与校验）。
+-- 一个点击只对应一个落地商品；后续订单只会把该商品所属商家的明细计为归因成交。
+CREATE TABLE IF NOT EXISTS ad_click_landings (
+  click_token TEXT PRIMARY KEY,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_merchant ON products(merchant_id);
 CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
@@ -160,6 +184,7 @@ CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_merchant ON order_items(merchant_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_ad_outbox_due ON ad_outbox(status, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_ad_conversion_outbox_due ON ad_conversion_outbox(status, next_retry_at);
 `;
 
 function hasLegacySchema(db) {
@@ -288,6 +313,7 @@ function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH, options
   }
   db.exec(SCHEMA);
   upgradeExistingSchema(db);
+  ensureColumn(db, 'orders', 'ad_click_token', 'TEXT');
 
   // 兼容新结构但还没有 merchants 的老库：若 products.merchant_id 已存在但表是之前写的，不在这里猜测。
   seedDatabase(db, { demoSeed: options.demoSeed });

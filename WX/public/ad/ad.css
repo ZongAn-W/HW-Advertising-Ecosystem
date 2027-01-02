@@ -630,6 +630,22 @@ code {
   font-size: 12px;
 }
 
+.ad-demo-tip--action {
+  flex-wrap: wrap;
+}
+
+.ad-demo-login-btn {
+  margin-left: auto;
+  flex: none;
+  border-color: #ccd4fb;
+  color: #4a57e8;
+}
+
+.ad-demo-login-btn:hover:not(:disabled) {
+  border-color: #b7c1f8;
+  background: #eef1ff;
+}
+
 .ad-demo-dot {
   width: 7px;
   height: 7px;

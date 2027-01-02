@@ -158,11 +158,17 @@ CREATE TABLE IF NOT EXISTS ad_requests (
   tags_snapshot_json TEXT NOT NULL DEFAULT '[]',
   match_score REAL NOT NULL DEFAULT 0,
   is_fallback INTEGER NOT NULL DEFAULT 0 CHECK (is_fallback IN (0, 1)),
+  session_id TEXT,
+  experiment_group TEXT,
+  decision_reason TEXT NOT NULL DEFAULT 'filled',
+  decision_detail_json TEXT NOT NULL DEFAULT '{}',
+  simulated INTEGER NOT NULL DEFAULT 0 CHECK (simulated IN (0, 1)),
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ad_requests_member ON ad_requests(member_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_ad_requests_ad ON ad_requests(ad_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ad_requests_uid_frequency ON ad_requests(ad_uid, ad_id, created_at);
 
 CREATE TABLE IF NOT EXISTS ad_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,12 +180,30 @@ CREATE TABLE IF NOT EXISTS ad_events (
   ad_uid TEXT,
   billable INTEGER NOT NULL DEFAULT 0 CHECK (billable IN (0, 1)),
   unbillable_reason TEXT NOT NULL DEFAULT '',
+  click_token TEXT,
   occurred_at TEXT NOT NULL,
   created_at TEXT NOT NULL,
   UNIQUE (request_id, type)
 );
 CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, type);
 CREATE INDEX IF NOT EXISTS idx_ad_events_member ON ad_events(member_id, created_at);
+
+CREATE TABLE IF NOT EXISTS conversion_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  click_event_id INTEGER NOT NULL REFERENCES ad_events(id),
+  click_token TEXT NOT NULL,
+  ad_id INTEGER NOT NULL REFERENCES ads(id),
+  advertiser_id INTEGER NOT NULL REFERENCES advertiser_accounts(id),
+  order_id TEXT NOT NULL UNIQUE,
+  order_amount_li INTEGER NOT NULL CHECK (order_amount_li > 0),
+  order_total_li INTEGER NOT NULL CHECK (order_total_li >= 0),
+  items_json TEXT NOT NULL DEFAULT '[]',
+  occurred_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conversion_events_ad ON conversion_events(ad_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversion_events_advertiser ON conversion_events(advertiser_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversion_events_click ON conversion_events(click_event_id);
 
 CREATE TABLE IF NOT EXISTS settlements (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,4 +258,37 @@ CREATE INDEX IF NOT EXISTS idx_console_sessions_admin ON console_sessions(admin_
 CREATE INDEX IF NOT EXISTS idx_console_sessions_wx ON console_sessions(wx_user_id);
 `;
 
-module.exports = { AD_SCHEMA };
+// 旧库在原表上增量补列；新库这些列已包含在 AD_SCHEMA 中。
+function migrateAdSchema(db) {
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
+  const requestColumns = columns('ad_requests');
+  const requestAdditions = [
+    ['session_id', 'TEXT'],
+    ['experiment_group', 'TEXT'],
+    ['decision_reason', "TEXT NOT NULL DEFAULT 'filled'"],
+    ['decision_detail_json', "TEXT NOT NULL DEFAULT '{}'"],
+    ['simulated', 'INTEGER NOT NULL DEFAULT 0 CHECK (simulated IN (0, 1))'],
+  ];
+  let addedSimulated = false;
+  for (const [name, definition] of requestAdditions) {
+    if (!requestColumns.includes(name)) {
+      db.exec(`ALTER TABLE ad_requests ADD COLUMN ${name} ${definition}`);
+      if (name === 'simulated') addedSimulated = true;
+    }
+  }
+  if (addedSimulated) {
+    // 升级前已存在的请求全部是历史演示回放，不参与上线后的实时频控。
+    db.exec('UPDATE ad_requests SET simulated = 1');
+  }
+  const eventColumns = columns('ad_events');
+  if (!eventColumns.includes('click_token')) {
+    db.exec('ALTER TABLE ad_events ADD COLUMN click_token TEXT');
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_events_click_token ON ad_events(click_token) WHERE click_token IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_ad_requests_uid_frequency ON ad_requests(ad_uid, ad_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ad_requests_session ON ad_requests(session_id, created_at);
+  `);
+}
+
+module.exports = { AD_SCHEMA, migrateAdSchema };

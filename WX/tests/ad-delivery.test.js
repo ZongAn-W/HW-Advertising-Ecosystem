@@ -32,6 +32,7 @@ async function setup(options = {}) {
     now: () => state.clock,
     seedNowMs: BASE_CLOCK,
     demoSeed: false,
+    frequencyCap: 0, // 旧用例验证计费边界；频控由本阶段新增专项用例覆盖
     ...options,
   });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -232,10 +233,13 @@ test('曝光与点击：幂等去重、CPM/CPC 扣费、平台费与媒体收入
     assert.equal(click.data.grossLi, 500);
     assert.equal(click.data.feeLi, 50);
     assert.equal(click.data.mediaIncomeLi, 450);
-    assert.equal(click.data.redirectUrl, 'http://127.0.0.1:3000/?product=1');
+    const attributedUrl = new URL(click.data.redirectUrl);
+    assert.equal(attributedUrl.origin, 'http://127.0.0.1:3000');
+    assert.equal(attributedUrl.searchParams.get('product'), '1');
+    assert.match(attributedUrl.searchParams.get('wx_click') || '', /^[A-Za-z0-9_-]{24,}$/);
     const clickAgain = await signedMember(srv.baseUrl, { action: 'report', body: { requestId, type: 'click', adUid: AD_UID.orange } });
     assert.equal(clickAgain.data.duplicate, true);
-    assert.equal(clickAgain.data.redirectUrl, 'http://127.0.0.1:3000/?product=1');
+    assert.equal(clickAgain.data.redirectUrl, click.data.redirectUrl, '重复点击返回同一归因凭证');
 
     const ad = srv.db.prepare('SELECT spent_li, budget_li, status FROM ads WHERE id = 1').get();
     assert.deepEqual({ ...ad }, { spent_li: 525, budget_li: 500000, status: 'active' });

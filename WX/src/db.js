@@ -5,7 +5,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { sha256 } = require('./security');
 const { normalizeMembers } = require('./ad/config');
-const { AD_SCHEMA } = require('./ad/schema');
+const { AD_SCHEMA, migrateAdSchema } = require('./ad/schema');
 const { seedAdPlatform } = require('./ad/seed');
 
 const DEMO_USERS = Object.freeze([
@@ -47,7 +47,8 @@ const DEMO_USERS = Object.freeze([
   }),
 ]);
 
-// Stage 4 演示生态：只在默认演示种子中追加，精简自动化测试仍使用上面的 6 个用户。
+// 演示生态：只在默认演示种子中追加，精简自动化测试仍使用上面的 6 个用户。
+// 25 位社区消费者覆盖六大消费品类，主兴趣、次兴趣与活跃时段各不相同，供投放匹配与经营分析演示。
 const DEMO_MARKET_USERS = Object.freeze([
   Object.freeze({ openid: 'mock_openid_bulu_007', unionid: 'mock_unionid_bulu_007', nickname: '步履', avatarColor: '#e59b2d' }),
   Object.freeze({ openid: 'mock_openid_qimu_008', unionid: 'mock_unionid_qimu_008', nickname: '栖木', avatarColor: '#2f9e7a' }),
@@ -58,6 +59,22 @@ const DEMO_MARKET_USERS = Object.freeze([
   Object.freeze({ openid: 'mock_openid_wanfeng_013', unionid: 'mock_unionid_wanfeng_013', nickname: '晚风', avatarColor: '#2f8fb3' }),
   Object.freeze({ openid: 'mock_openid_xinghe_014', unionid: 'mock_unionid_xinghe_014', nickname: '星河漫步', avatarColor: '#6d6ae6' }),
   Object.freeze({ openid: 'mock_openid_lizi_015', unionid: 'mock_unionid_lizi_015', nickname: '栗子同学', avatarColor: '#d98b2b' }),
+  Object.freeze({ openid: 'mock_openid_yunduo_016', unionid: 'mock_unionid_yunduo_016', nickname: '云朵收藏家', avatarColor: '#d85d8e' }),
+  Object.freeze({ openid: 'mock_openid_youzi_017', unionid: 'mock_unionid_youzi_017', nickname: '柚子茶', avatarColor: '#e59b2d' }),
+  Object.freeze({ openid: 'mock_openid_ajumao_018', unionid: 'mock_unionid_ajumao_018', nickname: '阿橘猫', avatarColor: '#d98b2b' }),
+  Object.freeze({ openid: 'mock_openid_mumu_019', unionid: 'mock_unionid_mumu_019', nickname: '木木子', avatarColor: '#2f9e7a' }),
+  Object.freeze({ openid: 'mock_openid_jiyan_020', unionid: 'mock_unionid_jiyan_020', nickname: '极客阿远', avatarColor: '#2f8fb3' }),
+  Object.freeze({ openid: 'mock_openid_xiamu_021', unionid: 'mock_unionid_xiamu_021', nickname: '夏目', avatarColor: '#8b6fe8' }),
+  Object.freeze({ openid: 'mock_openid_huajian_022', unionid: 'mock_unionid_huajian_022', nickname: '花间集', avatarColor: '#d85d8e' }),
+  Object.freeze({ openid: 'mock_openid_matcha_023', unionid: 'mock_unionid_matcha_023', nickname: '抹茶拿铁', avatarColor: '#2f9e7a' }),
+  Object.freeze({ openid: 'mock_openid_xiaoman_024', unionid: 'mock_unionid_xiaoman_024', nickname: '小满', avatarColor: '#e59b2d' }),
+  Object.freeze({ openid: 'mock_openid_shanlan_025', unionid: 'mock_unionid_shanlan_025', nickname: '山岚', avatarColor: '#2f8fb3' }),
+  Object.freeze({ openid: 'mock_openid_shenye_026', unionid: 'mock_unionid_shenye_026', nickname: '深夜食堂', avatarColor: '#d98b2b' }),
+  Object.freeze({ openid: 'mock_openid_lujiao_027', unionid: 'mock_unionid_lujiao_027', nickname: '鹿角巷', avatarColor: '#2f9e7a' }),
+  Object.freeze({ openid: 'mock_openid_xiangsu_028', unionid: 'mock_unionid_xiangsu_028', nickname: '像素猫', avatarColor: '#6d6ae6' }),
+  Object.freeze({ openid: 'mock_openid_beidao_029', unionid: 'mock_unionid_beidao_029', nickname: '北岛来信', avatarColor: '#8b6fe8' }),
+  Object.freeze({ openid: 'mock_openid_paozhe_030', unionid: 'mock_unionid_paozhe_030', nickname: '跑者阿凯', avatarColor: '#e59b2d' }),
+  Object.freeze({ openid: 'mock_openid_tiancheng_031', unionid: 'mock_unionid_tiancheng_031', nickname: '甜橙', avatarColor: '#d98b2b' }),
 ]);
 
 const DEFAULT_CLIENTS = Object.freeze([
@@ -216,6 +233,7 @@ function createDatabase(dbPath, options = {}) {
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
   db.exec(AD_SCHEMA);
+  migrateAdSchema(db);
   // 阶段 2：行为事件保留订单号（旧库自动补列）。
   const behaviorColumns = db.prepare('PRAGMA table_info(behavior_events)').all().map((row) => row.name);
   if (!behaviorColumns.includes('order_id')) {

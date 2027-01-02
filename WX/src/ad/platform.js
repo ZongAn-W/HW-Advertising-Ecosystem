@@ -26,6 +26,10 @@ const {
   DEFAULT_AD_REQUEST_TTL_MINUTES,
   DEFAULT_AD_IMPRESSION_WINDOW_MINUTES,
   DEFAULT_AD_PLATFORM_FEE_BPS,
+  DEFAULT_AD_FREQUENCY_CAP,
+  DEFAULT_AD_FREQUENCY_WINDOW_HOURS,
+  DEFAULT_AD_HOLDOUT_PERCENT,
+  DEFAULT_AD_ATTRIBUTION_WINDOW_DAYS,
 } = require('./config');
 const { createInterestService } = require('./interests');
 const { createDeliveryService } = require('./delivery');
@@ -39,7 +43,7 @@ const SESSION_COOKIE = 'wx_ad_session';
 const DEFAULT_CONSOLE_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MEMBER_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
-const MEMBER_ROUTE_PATTERN = /^\/api\/ad\/members\/([a-z][a-z0-9_-]*)\/(events|advertisers\/bind|serve|report)$/;
+const MEMBER_ROUTE_PATTERN = /^\/api\/ad\/members\/([a-z][a-z0-9_-]*)\/(events|advertisers\/bind|serve|report|conversion)$/;
 const MEMBER_PATCH_PATTERN = /^\/api\/ad\/admin\/members\/(\d+)$/;
 const ADVERTISER_AD_PATTERN = /^\/api\/ad\/advertiser\/ads\/(\d+)$/;
 const ADVERTISER_AD_ACTION_PATTERN = /^\/api\/ad\/advertiser\/ads\/(\d+)\/(submit|pause|resume)$/;
@@ -68,12 +72,18 @@ function headerText(value) {
 }
 
 function createAdPlatform({
-  db, publicDir, sessionTtlMs, adUidSecret, now, tbBaseUrl, uploadsDir, fetchImpl,
+  db, publicDir, sessionTtlMs, adUidSecret, now, tbBaseUrl, publicBaseUrl, uploadsDir, fetchImpl,
   requestTtlMs, impressionWindowMs, feeBps,
+  frequencyCap, frequencyWindowMs, holdoutPercent, attributionWindowMs, holdoutSalt,
 } = {}) {
   if (!db) throw new Error('createAdPlatform 需要 db');
   const ttlMs = positiveNumber(sessionTtlMs, DEFAULT_CONSOLE_SESSION_TTL_MS);
   const adPublicDir = path.resolve(publicDir || path.join(__dirname, '..', '..', 'public', 'ad'));
+  const tbAppUrl = String(tbBaseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  const publicAssetBase = String(publicBaseUrl || '').trim().replace(/\/+$/, '');
+  const secureCookie = ['1', 'true'].includes(String(process.env.COOKIE_SECURE || '').toLowerCase())
+    ? '; Secure'
+    : '';
   const dummyPasswordHash = hashPassword(crypto.randomBytes(18).toString('hex'));
   const interests = createInterestService({
     db,
@@ -89,6 +99,11 @@ function createAdPlatform({
     requestTtlMs,
     impressionWindowMs,
     feeBps,
+    frequencyCap,
+    frequencyWindowMs,
+    holdoutPercent,
+    attributionWindowMs,
+    holdoutSalt,
   });
 
   function assertMethod(req, expected) {
@@ -98,7 +113,7 @@ function createAdPlatform({
   }
 
   function cookieAttributes(maxAgeSeconds) {
-    return `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+    return `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secureCookie}`;
   }
 
   function clearSessionCookie() {
@@ -288,9 +303,11 @@ function createAdPlatform({
     const rows = db
       .prepare('SELECT id, nickname, avatar_color FROM wx_users ORDER BY id ASC')
       .all();
-    const wechatUsers = rows.map((row) => {
-      const user = buildWechatUser(row);
-      return {
+    const wechatUsers = rows
+      .map((row) => buildWechatUser(row))
+      // 只暴露能进入控制台的账号：普通消费者没有控制台角色，不放在登录列表里。
+      .filter((user) => user.roles.length > 0)
+      .map((user) => ({
         id: user.wechat.id,
         nickname: user.wechat.nickname,
         avatarColor: user.wechat.avatarColor,
@@ -313,8 +330,7 @@ function createAdPlatform({
               status: user.publisher.status,
             }
           : null,
-      };
-    });
+      }));
     sendJson(res, 200, { ok: true, wechatUsers });
   }
 
@@ -504,7 +520,7 @@ function createAdPlatform({
     if (member.status !== 'active') {
       throw new MockError(403, 'member_disabled', '该会员已被禁用，无法调用广告平台接口');
     }
-    if (member.type === 'ecommerce' && !['events', 'advertisers/bind'].includes(action)) {
+    if (member.type === 'ecommerce' && !['events', 'advertisers/bind', 'conversion'].includes(action)) {
       throw new MockError(403, 'member_key_mismatch', '该会员无权调用此接口');
     }
     if (member.type === 'media' && !['serve', 'report'].includes(action)) {
@@ -534,7 +550,8 @@ function createAdPlatform({
       const served = delivery.serve(member, body);
       if (served.filled && typeof served.imageUrl === 'string' && served.imageUrl.startsWith('/')) {
         const host = headerText(req.headers.host) || '127.0.0.1:8090';
-        served.imageUrl = `http://${host}${served.imageUrl}`;
+        // HTTPS 隧道下不能用 http 拼相对素材地址，否则浏览器会按混合内容拦截。
+        served.imageUrl = `${publicAssetBase || `http://${host}`}${served.imageUrl}`;
         if (served.ad) served.ad.imageUrl = served.imageUrl;
       }
       sendJson(res, 200, served);
@@ -545,6 +562,11 @@ function createAdPlatform({
       sendJson(res, 200, reported);
       return;
     }
+    if (action === 'conversion') {
+      if (member.code !== 'tb') throw new MockError(403, 'member_key_mismatch', '仅橙淘电商会员可上报转化');
+      sendJson(res, 200, delivery.reportConversion(member, body));
+      return;
+    }
     throw new MockError(404, 'not_found', '接口不存在');
   }
 
@@ -553,6 +575,12 @@ function createAdPlatform({
       assertMethod(req, 'GET');
       requireRole(req, 'admin');
       sendJson(res, 200, delivery.adminOverview());
+      return true;
+    }
+    if (pathname === '/api/ad/admin/analytics') {
+      assertMethod(req, 'GET');
+      requireRole(req, 'admin');
+      sendJson(res, 200, delivery.adminAnalytics(query));
       return true;
     }
     if (pathname === '/api/ad/admin/ledger') {
@@ -914,6 +942,11 @@ function createAdPlatform({
       sendHtml(res, 500, '<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><body>控制台页面未就绪</body></html>');
       return;
     }
+    html = html.replace('__TB_APP_URL__', tbAppUrl
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;'));
     sendHtml(res, 200, html);
   }
 

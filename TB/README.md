@@ -1,10 +1,10 @@
-# 橙淘 CHENGTAO · 独立电商站（阶段 2 主体 + 阶段 4 生态接入完成）
+# 橙淘 CHENGTAO · 独立电商站（阶段 2 主体 + 阶段 5 生态归因完成）
 
-橙淘是精准广告生态中的**独立电商网站**：面向消费者提供商品浏览、搜索、购物车、结算与订单；面向商家提供店铺开通、商品管理、图片上传、店铺订单；同时作为 WX 广告平台的**电商会员**，在用户浏览、搜索、加购、下单时把脱敏后的行为写入本地 Outbox 并异步上报，并在商家开店后自动绑定 WX 广告投放商身份。
+橙淘是精准广告生态中的**独立电商网站**：面向消费者提供商品浏览、搜索、购物车、结算与订单；面向商家提供店铺开通、商品管理、图片上传、店铺订单；同时作为 WX 广告平台的**电商会员**，在用户浏览、搜索、加购、下单时把脱敏后的行为写入本地 Outbox 并异步上报，并在商家开店后自动绑定 WX 广告投放商身份。阶段 5 起，橙淘也承接 WX 广告点击落地与真实订单的成交归因回传，只上报命中广告商家商品的小计，不参与广告匹配或计费。
 
 - 技术栈：零第三方依赖，Node.js 内置 `http`、`node:sqlite`、`node:crypto`，原生 HTML/CSS/JS 前端。
 - 独立进程、独立数据库：只打开自己的 `data/shop.db`，绝不读取 `WX/data/wx.db` 或 `DY/data/yingke.db`，不 import 其它站点代码。
-- 与 WX 只通过 HTTP 通信：OAuth 登录、会员 HMAC 事件上报、广告主绑定。与映刻（DY）没有直接通信。
+- 与 WX 只通过 HTTP 通信：OAuth 登录、会员 HMAC 行为事件、广告主绑定、广告点击落地与成交归因回传。与映刻（DY）没有直接通信。
 
 ## 快速开始
 
@@ -54,6 +54,7 @@ npm start
 - **结算下单**：校验收货人、11 位手机号、详细地址；金额全部由服务端按数据库价格计算；`BEGIN IMMEDIATE` 事务内校验库存、扣库存、累加销量、写订单/订单明细快照、清空已结算购物车；失败整体回滚。
 - **我的订单**：按用户展示订单号、状态（待发货）、时间、收货信息、商品明细与合计。
 - **实时行为上报**：登录用户的商品浏览（`view`）、带关键词搜索（`search`）、加购成功（`cart`）、下单成功（`order`，按订单涉及分类去重）写入本地 Outbox，异步推送 WX；不阻塞主流程。
+- **广告点击落地与成交归因（阶段 5）**：点击 DY 广告经 WX 计费后跳转到橙淘商品页，若 URL 带合法 `wx_click` 凭证，TB 写 HttpOnly/SameSite=Lax 的短期归因 Cookie，并仅在本地 `ad_click_landings` 记录点击 token、商品与商家；下单时服务端根据落地商品确定应归因的商家，只汇总购物车中**同一商家**的商品金额作为该广告带来的成交额（不是整单跨店合计），并把订单号、点击 token、商家小计、整单实付与明细写入 `ad_conversion_outbox`；真实点击有效性、广告/商家归属、归因窗口与幂等最终仍由 WX 重验。归因上报失败不影响下单，自动按退避重试。
 
 ### 商家中心
 
@@ -83,7 +84,7 @@ TB/
 │  ├─ db.js                   SQLite 建表、兼容旧库补列、种子初始化
 │  ├─ seed-data.js            6 分类、16 件商品原始种子
 │  ├─ security.js             token/hash、HMAC 签名工具
-│  └─ ad-outbox.js            行为事件/绑定 Outbox 的入队、签名派发、退避重试器
+│  └─ ad-outbox.js            行为事件/绑定/成交回传 Outbox 的入队、签名派发、退避重试器
 ├─ public/
 │  ├─ index.html              单页外壳
 │  ├─ styles.css              全站样式与响应式布局
@@ -91,7 +92,7 @@ TB/
 │  ├─ favicon.svg
 │  └─ images/                 首页与商品 SVG 插画、uploads/ 用户上传
 ├─ tests/
-│  └─ stage2.test.js          综合自动化测试（node:test，7 个用例）
+│  └─ stage2.test.js          综合自动化测试（node:test，8 个用例）
 ├─ data/shop.db               默认 SQLite 数据库（首次启动生成，.gitignore）
 └─ docs/                      旧版界面参考图（以根目录 docs/screenshots 新截图为交付依据）
 ```
@@ -103,9 +104,9 @@ TB/
 | `PORT` | `3000` | HTTP 监听端口；与默认 WX 回调白名单匹配 |
 | `HOST` | `127.0.0.1` | 监听地址；局域网访问可改 `0.0.0.0` |
 | `DB_PATH` | `data/shop.db` | TB 独立 SQLite 路径 |
-| `PUBLIC_BASE_URL` | `http://127.0.0.1:<PORT>` | 对外地址，用于商品直链等 |
+| `PUBLIC_BASE_URL` | `http://127.0.0.1:<PORT>` | 对外地址，用于商品直链等；配置后同时放行 Cloudflare 代理注入的 Web Analytics beacon（仅公网模式需要） |
 | `COOKIE_SECURE` | 未设置 | 设为 `1` 时会话与 OAuth state Cookie 追加 `Secure` |
-| `WX_BASE_URL` | `http://127.0.0.1:8090` | WX 平台地址（OAuth + 会员事件/绑定） |
+| `WX_BASE_URL` | `http://127.0.0.1:8090` | WX 平台地址（OAuth + 会员行为/绑定/成交归因） |
 | `WX_CLIENT_ID` | `chengtao-demo-app` | WX 登记的 OAuth 客户端 |
 | `WX_CLIENT_SECRET` | `chengtao-demo-secret-2026` | 本地演示 OAuth 客户端密钥 |
 | `WX_REDIRECT_URI` | `http://127.0.0.1:<PORT>/api/auth/wechat/callback` | OAuth 回调，必须命中 WX 白名单 |
@@ -115,7 +116,7 @@ TB/
 
 ## 数据库设计（`TB/data/shop.db`）
 
-SQLite `DatabaseSync`，开启外键与 WAL。阶段 2 共 11 张表（原 OAuth/商品/购物车/订单表保留并扩展，新增商家与 Outbox）：
+SQLite `DatabaseSync`，开启外键与 WAL。当前共 13 张表（阶段2的11张 + 阶段5新增点击落地与成交 Outbox）：
 
 | 分组 | 表 | 说明与关键字段 |
 | --- | --- | --- |
@@ -127,11 +128,13 @@ SQLite `DatabaseSync`，开启外键与 WAL。阶段 2 共 11 张表（原 OAuth
 | | `products` | 商品：标题/副标题/描述/分类/价格分/划线价/库存/销量/评分/评价数/徽标/关键词/图片、`merchant_id`、`status('on'/'off')`、`updated_at` |
 | | `cart_items` | 用户购物车项：`UNIQUE(user_id, product_id)`、数量 1–99、选中标记 |
 | | `orders` / `order_items` | 订单主表与明细快照；明细含 `merchant_id` 支持按商家隔离；金额以整数「分」存储 |
-| 会员同步 | `ad_outbox` | `id, kind('event'/'bind'), dedupe_key UNIQUE, event_id, payload_json, status('pending'/'sent'/'failed'/'dead'), attempts, next_retry_at, last_error, member_code, created_at, updated_at` |
+| 会员同步 | `ad_outbox` | 行为与绑定 Outbox：`id, kind('event'/'bind'), dedupe_key UNIQUE, event_id, payload_json, status('pending'/'sent'/'failed'/'dead'), attempts, next_retry_at, last_error, member_code, created_at, updated_at` |
+| 成交归因（阶段5） | `ad_click_landings` | 广告点击落地上下文：`click_token, product_id, merchant_id, created_at`；独立于订单，用于识别本店应归因明细 |
+| | `ad_conversion_outbox` | 订单成交回传 Outbox：`order_id, order_no, click_token, order_amount_li, order_total_li, items_json, status('pending'/'sent'/'failed'/'dead'), attempts, next_retry_at, last_error, created_at, updated_at`；与行为 outbox 共用派发/退避器，状态和重试互不混淆 |
 
 设计要点：
 
-- 金额统一整数分；订单快照保存下单时标题、图片、成交价，后续改价不影响历史订单。
+- 金额统一整数分；订单快照保存下单时标题、图片、成交价，后续改价不影响历史订单。成交归因回传的 `order_amount_li`（本店应归因小计）与 `order_total_li`（整单实付）为整数厘，只统计有效点击所落地商家的商品，不把其他商家商品算进归因成交额。
 - 初始种子：3 家商家（绑定状态 `pending`，首次访问/登录触发绑定）、16 件在售商品（归属 1/2/3 号店，数量 5/6/5）；用户、购物车、订单、Outbox 初始为空。
 - 新用户首次 WX 登录时创建本地用户并同步 `ad_uid`；具体用户表兼容迁移保留旧列但不提供密码登录入口。
 - 下单事务内同时写入行为事件 Outbox，保证订单与上报事件同事务落库；提交后异步派发，失败按退避重试。
@@ -196,7 +199,14 @@ SQLite `DatabaseSync`，开启外键与 WAL。阶段 2 共 11 张表（原 OAuth
 4. 失败保留 `pending/failed` 与 `attempts`、`next_retry_at`、`last_error`，按退避（初始 1s、5s、30s、5m、15m…上限 30 分钟）由定时器重试；进程重启恢复未完成项。达到最大尝试进入 `dead` 不阻塞业务。
 5. 绑定消息 `kind='bind'` 发往 `/api/ad/members/tb/advertisers/bind`，`{ unionId, merchantId, shopName }`；成功更新商家 `bind_status='bound'`；重试幂等。
 
-WX 端收到事件后幂等存档并计算兴趣分（7 天半衰期、view+1 / search+2 / cart+4 / order+6），供 WX 管理端「兴趣档案」查看与校准，并用于阶段 4 的精准广告匹配。商品详情页同时也是 WX 广告点击后的授权落地页，不向媒体暴露用户原始 unionid。
+WX 端收到事件后幂等存档并计算兴趣分（7 天半衰期、view+1 / search+2 / cart+4 / order+6），供 WX 管理端「兴趣档案」查看与校准，并用于阶段 4/5 的精准广告匹配与增长分析。商品详情页同时也是 WX 广告点击后的授权落地页，不向媒体暴露用户原始 unionid。
+
+### 阶段 5 成交归因 Outbox
+
+1. 广告点击落地带 `wx_click` 时，仅接受符合 token 格式的凭证并写 `ad_click_landings`；`ad_attribution` 依赖服务端点击落地记录，不信任客户端传来的金额或商家 ID。
+2. 下单事务内按落地商品所属商家筛出应归因明细，写入 `ad_conversion_outbox`；同一订单只有一条归因回传，事务整体回滚时不留下孤立消息。
+3. 异步派发 `POST /api/ad/members/tb/conversion`，带与行为相同的会员 HMAC 头，内容为订单号、`clickToken`、归因商家小计/整单实付（厘）及商品明细；成功标 `sent`，网络/5xx 按退避重试，4xx（除临时错误）视业务无效不无谓重试。
+4. WX 返回重复订单、点击超窗口或广告已失效时，TB 不阻断订单也不伪造归因成功；订单详情可查看归因消息的处理状态。当前归因 Cookie 有效期与 WX 默认归因窗口均为 7 天，最终以 WX 服务端时间/点击校验为准。
 
 ## 测试与验证
 
@@ -205,7 +215,7 @@ cd TB
 npm test
 ```
 
-- `tests/stage2.test.js`：**7 项全部通过**（Node.js 22.22.0 / Windows，约 6.5 秒；使用独立临时 SQLite 与临时 WX 服务，不污染 `data/shop.db` 与运行中的实例）：
+- `tests/stage2.test.js`：**8 项全部通过**（Node.js 22.22.0 / Windows，约 7 秒；使用独立临时 SQLite 与临时 WX 服务，不污染 `data/shop.db` 与运行中的实例）：
   1. 公开目录、搜索/筛选/排序/分页、参数校验、商品详情；
   2. WX OAuth：authorize 跳转、state 校验、回调建号、登录会话、购物车延续、多用户隔离、退出、取消授权；
   3. 种子商家绑定、新用户开店自动绑定 WX 投放商、店名同步、Outbox retry 幂等；
@@ -213,8 +223,9 @@ npm test
   5. 购物车与下单：金额/运费/库存/用户隔离/订单快照、按商家订单隔离、Outbox 与订单同事务事件、发送、下架商品保护；
   6. 前端静态资源与 SPA 回退、未知 API 404；
   7. Outbox 绑定真实 HTTP：新商家开店自动绑定 WX 投放商，重复 retry 幂等不重复请求。
+  8. 成交归因：点击落地写受限 HttpOnly Cookie 与落地商品记录；下单事务只汇总命中商家商品，生成独立成交 Outbox，异步签名回传 WX，多商家/重复订单/失败重试与幂等均有覆盖。
 - 浏览器端到端（Edge 无头 / Playwright，1440×1000）已走通：首页与搜索、游客浏览、微信 OAuth 授权页、新用户确认自动建号、加购/结算/订单、游客进入商家中心开店并自动绑定、商家新增/编辑/上下架/删除商品、商家订单隔离、退出登录；截图保存在 `../docs/screenshots/stage2-*.png`。
-- 阶段 2 收尾时实库曾恢复干净种子；当前演示实库保留阶段 4 三站联调行为（山茶同学经 WX 授权登录并浏览美妆商品），便于直接核对 Outbox、WX 兴趣与广告扣费闭环。运行实例：TB `http://127.0.0.1:3000`，WX `http://127.0.0.1:8090`，DY `http://127.0.0.1:3001`。
+- 阶段 2 收尾时实库曾恢复干净种子；阶段 4 历史联调保留过山茶同学数据。阶段 5 最终验收后当前演示实库保留 `白桃汽水` 的美妆兴趣来源、一次真实广告点击及订单 `DEMO-TB-00021` 的成交归因 outbox（购买复古正红丝绒口红 ×2，本店归因小计 ¥138.000、整单实付 ¥128.000），便于直接核对 Outbox、WX 兴趣、归因成交与广告扣费闭环。运行实例：TB `http://127.0.0.1:3000`，WX `http://127.0.0.1:8090`，DY `http://127.0.0.1:3001`。
 
 ### 重置数据
 
@@ -228,10 +239,10 @@ npm start
 
 `npm test` 使用临时目录/临时数据库，不需要手动重置实库。
 
-## 当前阶段边界（2026-12-27）
+## 当前阶段边界（2026-12-31）
 
-- 本仓库三个子项目的阶段 1–4 已完成并验证：TB 保持纯 WX 登录、商品/商家/订单、Outbox 行为与投放商绑定（阶段 2 主体）；WX 已上线广告审核、精准投放、CPM/CPC 扣费、账本、结算与三方报表；DY 已改 WX-only 登录并接入首页横幅、信息流与发现页广告。
-- TB 的职责仍是独立电商与行为供给：商家在「商家中心」看到 WX 投放商工作台入口（同源 `<http://127.0.0.1:8090/ad/advertiser>` 或从 WX 登录）；具体广告管理/数据/流水在 WX 对应角色控制台完成，不在 TB 重复建站。阶段 4 真实验收中，山茶同学在 TB 浏览美妆→WX 兴趣命中→DY 展示复古口红广告→点击回到 TB 同款商品详情。
+- 本仓库三个子项目的阶段 1–5 已完成并验证：TB 保持纯 WX 登录、商品/商家/订单、行为与成交双 Outbox、广告主绑定；WX 已上线广告审核、精准投放、CPM/CPC 扣费、账本、结算、三方报表、频控/实验/成交归因与经营增长分析；DY 已改 WX-only 登录并接入首页横幅、信息流与发现页广告。
+- TB 的职责仍是独立电商、行为与成交信号源：商家在「商家中心」看到 WX 投放商工作台入口（同源 `<http://127.0.0.1:8090/ad/advertiser>` 或从 WX 登录）；具体广告管理/数据/流水/增长分析在 WX 对应角色控制台完成，不在 TB 重复建站。阶段 5 真实验收中，白桃汽水在 TB 浏览美妆→WX 兴趣命中→DY 展示复古口红广告→点击回到 TB 同款商品详情→下单成交→TB 成交 Outbox 回传 WX→WX 经营增长分析体现归因订单与成交额。TB 不读取 WX/DY 数据库，也不自行计算 ROAS 或决定广告归因有效性。
 - 数据集已真实化：TB 的 16 件在售商品全部改用 Pexels 真实商品实拍图（4:3 JPEG），商品标题、副标题、卖点、规格按图片可见品类重写，不再使用 SVG 示意插画或图文不符的包装；前端仍保留自绘品牌 / 分类图标与装饰插画。逐图来源、作者、许可与裁切见根 [docs/素材来源.md](../docs/素材来源.md)。
 - 范围豁免：按确认的方案 A 仅 DY 一个媒体站（提供三种广告位），不声称已有两个独立媒体站。
 - 本项目为课程作业/演示原型，不产生真实支付、配送或真实广告提现；微信为本地模拟 OAuth，不接入真实微信开放平台。各站金额/扣费仅为平台内整数厘账本。

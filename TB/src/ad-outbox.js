@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 
 const EVENT_PATH = '/api/ad/members/tb/events';
 const BIND_PATH = '/api/ad/members/tb/advertisers/bind';
+const CONVERSION_PATH = '/api/ad/members/tb/conversion';
 const AD_UID_PATTERN = /^u_[a-f0-9]{24}$/;
 const DEFAULT_RETRY_DELAYS_MS = Object.freeze([1000, 5000, 30000, 300000, 900000]);
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -93,6 +94,34 @@ class AdOutbox {
   }
 
   /**
+   * 成交归因入队。payload 必须由 TB 服务端根据已创建订单生成，点击凭证只来自落地页写入的 HttpOnly Cookie。
+   * 订单先本地提交，再由出站箱异步上报 WX；网络故障或 WX 暂不可用都不影响用户下单。
+   */
+  enqueueConversion(input, { dispatch = true } = {}) {
+    if (!input || !Number.isSafeInteger(Number(input.orderId)) || !input.orderNo ||
+        typeof input.clickToken !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(input.clickToken) ||
+        !Array.isArray(input.items) || input.items.length === 0) {
+      throw new Error('enqueueConversion 参数无效');
+    }
+    const nowValue = this.now();
+    const payload = {
+      clickToken: input.clickToken,
+      orderId: input.orderNo,
+      orderAmountLi: Number(input.orderAmountLi),
+      orderTotalLi: Number(input.orderTotalLi),
+      items: input.items,
+      occurredAt: input.occurredAt || new Date(nowValue).toISOString(),
+    };
+    const info = this.db.prepare(`
+      INSERT INTO ad_conversion_outbox
+        (order_id, order_no, click_token, payload_json, status, attempts, next_retry_at, last_error, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?)
+    `).run(Number(input.orderId), String(input.orderNo), input.clickToken, JSON.stringify(payload), nowValue, nowValue, nowValue);
+    if (info.changes > 0 && dispatch && this.autoStart) this.dispatchSoon();
+    return info.changes > 0 ? Number(info.lastInsertRowid) : null;
+  }
+
+  /**
    * 商家绑定广告投放商身份。dedupe_key 固定为 bind:<merchantId>：
    * - reset=false：已有 pending/failed/sent 记录时不重置退避，只更新 payload（重试由定时器接管）；
    * - reset=true：立即重新排队（开店、改名、手动重试）。
@@ -129,13 +158,23 @@ class AdOutbox {
   }
 
   dueRows(nowValue) {
-    return this.db.prepare(`
+    const regular = this.db.prepare(`
       SELECT * FROM ad_outbox
        WHERE status IN ('pending', 'failed')
          AND (next_retry_at IS NULL OR next_retry_at <= ?)
        ORDER BY id ASC
        LIMIT ?
-    `).all(nowValue, this.maxBatch);
+    `).all(nowValue, this.maxBatch).map((row) => ({ ...row, _source: 'ad_outbox' }));
+    const conversions = this.db.prepare(`
+      SELECT *, 'conversion' AS kind FROM ad_conversion_outbox
+       WHERE status IN ('pending', 'failed')
+         AND (next_retry_at IS NULL OR next_retry_at <= ?)
+       ORDER BY id ASC
+       LIMIT ?
+    `).all(nowValue, this.maxBatch).map((row) => ({ ...row, _source: 'ad_conversion_outbox' }));
+    return [...regular, ...conversions]
+      .sort((a, b) => Number(a.next_retry_at || 0) - Number(b.next_retry_at || 0) || Number(a.id) - Number(b.id))
+      .slice(0, this.maxBatch);
   }
 
   dispatchSoon() {
@@ -175,9 +214,10 @@ class AdOutbox {
       return 'dead';
     }
     const isBind = row.kind === 'bind';
-    const pathname = isBind ? BIND_PATH : EVENT_PATH;
+    const isConversion = row.kind === 'conversion';
+    const pathname = isBind ? BIND_PATH : isConversion ? CONVERSION_PATH : EVENT_PATH;
     const method = 'POST';
-    const rawBody = JSON.stringify(isBind ? payload : { events: [payload] });
+    const rawBody = JSON.stringify(isBind || isConversion ? payload : { events: [payload] });
     const timestamp = String(this.now());
     const requestId = this.randomUUID();
     const headers = {
@@ -218,6 +258,10 @@ class AdOutbox {
 
     const code = data && (data.code || data.error) ? String(data.code || data.error) : `http_${response.status}`;
     const message = data && data.message ? String(data.message) : truncateError('');
+    if (isConversion && response.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) {
+      this.markDead(row, `WX ${response.status} ${code}${message ? `：${message}` : ''}`);
+      return 'dead';
+    }
     this.markRetry(row, `WX ${response.status} ${code}${message ? `：${message}` : ''}`);
     return 'failed';
   }
@@ -225,8 +269,9 @@ class AdOutbox {
   markSent(row, payload) {
     const nowValue = this.now();
     const nextAttempts = Number(row.attempts) + 1;
+    const table = row._source === 'ad_conversion_outbox' ? 'ad_conversion_outbox' : 'ad_outbox';
     this.db.prepare(`
-      UPDATE ad_outbox SET status = 'sent', attempts = ?, next_retry_at = NULL, last_error = NULL, updated_at = ? WHERE id = ?
+      UPDATE ${table} SET status = 'sent', attempts = ?, next_retry_at = NULL, last_error = NULL, updated_at = ? WHERE id = ?
     `).run(nextAttempts, nowValue, row.id);
     if (row.kind === 'bind' && payload && payload.merchantId) {
       this.db.prepare("UPDATE merchants SET bind_status = 'bound', bind_error = NULL, updated_at = ? WHERE id = ?")
@@ -238,8 +283,9 @@ class AdOutbox {
     const nowValue = this.now();
     const nextAttempts = Number(row.attempts) + 1;
     const error = truncateError(reason);
+    const table = row._source === 'ad_conversion_outbox' ? 'ad_conversion_outbox' : 'ad_outbox';
     this.db.prepare(`
-      UPDATE ad_outbox SET status = 'dead', attempts = ?, next_retry_at = NULL, last_error = ?, updated_at = ? WHERE id = ?
+      UPDATE ${table} SET status = 'dead', attempts = ?, next_retry_at = NULL, last_error = ?, updated_at = ? WHERE id = ?
     `).run(nextAttempts, error, nowValue, row.id);
     this.markBindFailure(row, error, nowValue);
   }
@@ -249,8 +295,9 @@ class AdOutbox {
     const nextAttempts = Number(row.attempts) + 1;
     const error = truncateError(reason);
     const nextRetryAt = nowValue + this.nextBackoff(nextAttempts);
+    const table = row._source === 'ad_conversion_outbox' ? 'ad_conversion_outbox' : 'ad_outbox';
     this.db.prepare(`
-      UPDATE ad_outbox SET status = 'failed', attempts = ?, next_retry_at = ?, last_error = ?, updated_at = ? WHERE id = ?
+      UPDATE ${table} SET status = 'failed', attempts = ?, next_retry_at = ?, last_error = ?, updated_at = ? WHERE id = ?
     `).run(nextAttempts, nextRetryAt, error, nowValue, row.id);
     this.markBindFailure(row, error, nowValue);
   }
@@ -281,5 +328,6 @@ module.exports = {
   signMemberRequest,
   EVENT_PATH,
   BIND_PATH,
+  CONVERSION_PATH,
   DEFAULT_RETRY_DELAYS_MS,
 };

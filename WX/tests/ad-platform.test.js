@@ -224,34 +224,32 @@ test('ad_uid 由 unionid 与平台密钥稳定派生，不同用户和密钥互�
   assert.equal(first.includes('aze'), false);
 });
 
-test('登录选项只暴露演示所需字段，角色与会员归属正确', async () => {
+test('登录选项只列出可进入控制台的账号，字段与角色归属正确', async () => {
   const srv = await startServer();
   try {
     const options = await api(srv.baseUrl, '/api/ad/auth/options');
     assert.equal(options.response.status, 200);
     assert.equal(options.data.ok, true);
     const users = options.data.wechatUsers;
-    assert.equal(users.length, 6);
-    assert.deepEqual(users.map((user) => user.nickname), ['橙小友', '山茶同学', '阿泽', '小鹿', '南南', '映刻运营']);
+    assert.equal(users.length, 4);
+    assert.deepEqual(users.map((user) => user.nickname), ['阿泽', '小鹿', '南南', '映刻运营']);
     assert.deepEqual(users.map((user) => user.roles), [
-      [],
-      [],
       ['advertiser'],
       ['advertiser'],
       ['advertiser'],
       ['publisher'],
     ]);
     assert.deepEqual(users.map((user) => user.advertiser && user.advertiser.shopName), [
-      null,
-      null,
       '阿泽数码铺',
       '小鹿美妆生活馆',
       '南南好物铺',
       null,
     ]);
-    assert.equal(users[5].publisher.memberCode, 'dy');
-    assert.equal(users[5].publisher.displayName, '映刻运营');
-    assert.equal(users[2].advertiser.memberCode, 'tb');
+    assert.equal(users[3].publisher.memberCode, 'dy');
+    assert.equal(users[3].publisher.displayName, '映刻运营');
+    assert.equal(users[0].advertiser.memberCode, 'tb');
+    assert.ok(users.every((user) => user.roles.length > 0));
+    assert.equal(users.some((user) => ['橙小友', '山茶同学'].includes(user.nickname)), false);
     assert.ok(users.every((user) => user.avatarClass && user.avatarColor));
     const serialized = JSON.stringify(options.data);
     for (const field of ['unionid', 'openid', 'secret', 'password_hash', 'passwordHash', 'tb-member-dev-secret']) {
